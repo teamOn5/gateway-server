@@ -1,0 +1,20 @@
+# 로컬 프로파일. Eureka 와 폐기 목록 Redis 는 localhost 다.
+# application.yml 의 Eureka 기본값은 바꾸지 않는다.
+# 라우트는 lb:// 그대로 두고, 로컬 Eureka 에 등록된 인스턴스로 붙는다.
+
+spring:
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+    eureka-server-connect-timeout-seconds: 2
+    eureka-server-read-timeout-seconds: 2
+  instance:
+    instance-id: ${spring.application.name}:${server.port}
+    hostname: localhost
+    prefer-ip-address: false

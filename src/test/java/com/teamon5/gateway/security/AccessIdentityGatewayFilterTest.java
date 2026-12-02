@@ -1,0 +1,171 @@
+package com.teamon5.gateway.security;
+
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class AccessIdentityGatewayFilterTest {
+
+    private static final String ACCESS_SECRET = "test-only-jwt-secret-key-at-least-32-bytes-long";
+
+    private final GatewayTokenCodec codec = codec();
+
+    @Test
+    void authPathDropsClientAccountId() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/login")
+                        .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
+                        .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token")
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        HttpHeaders headers = forwarded.get().getRequest().getHeaders();
+        assertThat(headers.getFirst(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER)).isNull();
+        assertThat(headers.getFirst(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER)).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @Test
+    void missingTokenOnProfileIsUnauthorized() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/profiles/me")
+                        .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void validTokenReplacesClientAccountId() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        String accountId = "account-uuid";
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/profiles/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(accountId, "access"))
+                        .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        HttpHeaders headers = forwarded.get().getRequest().getHeaders();
+        assertThat(headers.getFirst(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER)).isEqualTo(accountId);
+        assertThat(codec.parseAccessToken(accessToken(accountId, "access")).accountId()).isEqualTo(accountId);
+    }
+
+    @Test
+    void revokedTokenIsUnauthorized() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.patch("/api/v1/profiles/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "access"))
+                        .build());
+
+        filter(tokenId -> Mono.just(true)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void refreshTokenTypeIsUnauthorized() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/orders")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "refresh"))
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void publicCatalogGetDropsClientAccountId() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/lives")
+                        .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER)).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @Test
+    void catalogWriteRequiresToken() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/v1/products").build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    private AccessIdentityGatewayFilter filter(RevokedAccessTokenLookup lookup) {
+        return new AccessIdentityGatewayFilter(codec, lookup);
+    }
+
+    private static GatewayTokenCodec codec() {
+        GatewayAuthProperties properties = new GatewayAuthProperties();
+        properties.setJwtSecret(ACCESS_SECRET);
+        return new GatewayTokenCodec(properties);
+    }
+
+    private static String accessToken(String accountId, String type) {
+        SecretKey key = Keys.hmacShaKeyFor(ACCESS_SECRET.getBytes(StandardCharsets.UTF_8));
+        Date now = new Date();
+        return Jwts.builder()
+                .id(UUID.randomUUID().toString())
+                .subject(accountId)
+                .claim("type", type)
+                .issuedAt(now)
+                .expiration(new Date(now.getTime() + 3_600_000))
+                .signWith(key)
+                .compact();
+    }
+}

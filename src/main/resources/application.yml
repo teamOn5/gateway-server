@@ -1,10 +1,18 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
+  forward-headers-strategy: framework
 
 spring:
   application:
     name: gateway-service
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
   cloud:
+    service-registry:
+      auto-registration:
+        fail-fast: false
     gateway:
       globalcors:
         cors-configurations:
@@ -20,60 +28,70 @@ spring:
             allowedHeaders: "*"
       discovery:
         locator:
-          enabled: true
-          lower-case-service-id: true
+          # /{serviceId}/** 를 열면 인증 필터를 우회하는 경로가 생긴다.
+          enabled: false
       routes:
-        # 1. User & Test Service
-        - id: user-service-route
-          uri: lb://USER-SERVICE
+        - id: auth-service
+          uri: lb://user-auth-service
           predicates:
-            - Path=/api/users/**
-
-        # 2. Live & Streaming Service
-        - id: live-service-route
-          uri: lb://LIVE-SERVICE
+            - Path=/api/v1/auth/**
+        - id: user-profile-service
+          uri: lb://user-profile-service
           predicates:
-            - Path=/api/lives/**
-
-        # 3. Chat Service
-        - id: chat-service-route
-          uri: lb://CHAT-SERVICE
+            - Path=/api/v1/profiles/**
+        - id: shop-service
+          uri: lb://shop-service
           predicates:
-            - Path=/api/chats/**
-
-        # 4. Notification Service
-        - id: notification-service-route
-          uri: lb://NOTIFICATION-SERVICE
+            - Path=/api/v1/shops/**
+        - id: live-service
+          uri: lb://live-service
           predicates:
-            - Path=/api/notifications/**
+            - Path=/api/v1/lives/**,/api/v1/seller/shops/*/lives/**
+        - id: notification-service
+          uri: lb://notification-service
+          predicates:
+            - Path=/api/v1/notifications/**,/api/v1/admin/notifications/**
+        - id: order-service
+          uri: lb://order-service
+          predicates:
+            - Path=/api/v1/orders/**
+        - id: product-service
+          uri: lb://product-service
+          predicates:
+            - Path=/api/v1/products/**
+        - id: shortform-service
+          uri: lb://shortform-service
+          predicates:
+            - Path=/api/v1/shortforms/**
+        - id: coupon-service
+          uri: lb://coupon-service
+          predicates:
+            - Path=/coupon-service/**
+          filters:
+            - StripPrefix=1
 
+# 통합 UI는 SwaggerUiConfiguration 이 제공하고, springdoc 기본 UI 는 끈다.
 springdoc:
   api-docs:
-    enabled: true
+    enabled: false
   swagger-ui:
-    enabled: true
-    path: /swagger-ui.html
-    urls:
-      - name: 🔔 Notification Service
-        url: /api/notifications/v3/api-docs
-      # 현재 노트북 로컬 환경에 미구동된 서비스는 필요 시 주석 해제하여 사용
-      # - name: 👤 User Service
-      #   url: /api/users/v3/api-docs
-      # - name: 📺 Live Service
-      #   url: /api/lives/v3/api-docs
-      # - name: 💬 Chat Service
-      #   url: /api/chats/v3/api-docs
+    enabled: false
+
+gateway:
+  auth:
+    jwt-secret: ${JWT_SECRET}
+    revocation: redis
 
 eureka:
   client:
     service-url:
-      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://eureka:8761/eureka/}
+      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
     register-with-eureka: true
     fetch-registry: true
   instance:
+    # 입구는 8080 하나다. 난수 ID는 재시작마다 새 등록을 남겨 이전 인스턴스가 계속 보인다.
+    instance-id: ${spring.application.name}:${server.port}
     prefer-ip-address: true
-    ip-address: ${HOST_IP:192.168.10.141}
-    non-secure-port: ${HOST_PORT:8080}
 
 management:
   endpoints:
@@ -83,3 +101,6 @@ management:
   endpoint:
     health:
       show-details: always
+  health:
+    redis:
+      enabled: false
