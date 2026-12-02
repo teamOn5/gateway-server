@@ -1,0 +1,145 @@
+package com.teamon5.gateway.security;
+
+import java.nio.charset.StandardCharsets;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.cloud.gateway.filter.GatewayFilterChain;
+import org.springframework.cloud.gateway.filter.GlobalFilter;
+import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
+
+@Component
+public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
+
+    private static final Logger log = LoggerFactory.getLogger(AccessIdentityGatewayFilter.class);
+
+    public static final String ACCOUNT_ID_HEADER = "X-Account-Id";
+    public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
+    private static final String BEARER_PREFIX = "Bearer ";
+
+    private final GatewayTokenCodec tokenCodec;
+    private final RevokedAccessTokenLookup revokedAccessTokenLookup;
+
+    public AccessIdentityGatewayFilter(GatewayTokenCodec tokenCodec, RevokedAccessTokenLookup revokedAccessTokenLookup) {
+        this.tokenCodec = tokenCodec;
+        this.revokedAccessTokenLookup = revokedAccessTokenLookup;
+    }
+
+    @Override
+    public int getOrder() {
+        return -100;
+    }
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        ServerHttpRequest request = exchange.getRequest();
+        if (!requiresAccessToken(request)) {
+            return chain.filter(withoutClientIdentity(exchange, null));
+        }
+        String token = bearerToken(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+        if (token == null) {
+            return unauthorized(exchange);
+        }
+        GatewayTokenCodec.AccessIdentity identity;
+        try {
+            identity = tokenCodec.parseAccessToken(token);
+        } catch (GatewayTokenCodec.InvalidAccessTokenException exception) {
+            return unauthorized(exchange);
+        }
+        return revokedAccessTokenLookup.isRevoked(identity.tokenId())
+                .flatMap(revoked -> {
+                    if (Boolean.TRUE.equals(revoked)) {
+                        return unauthorized(exchange);
+                    }
+                    log.info("사용자 키 전달: 액세스 토큰 sub={} 를 X-Account-Id 로 바꿔 {} {} 에 전달",
+                            identity.accountId(), request.getMethod(), request.getURI().getPath());
+                    return chain.filter(withoutClientIdentity(exchange, identity.accountId()));
+                })
+                .onErrorResume(exception -> {
+                    log.warn("폐기 목록 조회에 실패해 요청을 거절했습니다");
+                    return unauthorized(exchange);
+                });
+    }
+
+    static boolean requiresAccessToken(ServerHttpRequest request) {
+        String path = request.getURI().getPath();
+        if (HttpMethod.OPTIONS.equals(request.getMethod()) || isPublicInfrastructure(path) || isAuthApi(path)) {
+            return false;
+        }
+        if (isPublicCatalogGet(request)) {
+            return false;
+        }
+        return path.startsWith("/api/");
+    }
+
+    private static boolean isAuthApi(String path) {
+        String normalized = stripTrailingSlash(path);
+        return "/api/v1/auth".equals(normalized) || normalized.startsWith("/api/v1/auth/");
+    }
+
+    private static boolean isPublicCatalogGet(ServerHttpRequest request) {
+        if (!HttpMethod.GET.equals(request.getMethod())) {
+            return false;
+        }
+        String path = stripTrailingSlash(request.getURI().getPath());
+        return "/api/v1/lives".equals(path)
+                || "/api/v1/products".equals(path)
+                || "/api/v1/shortforms".equals(path);
+    }
+
+    private static boolean isPublicInfrastructure(String path) {
+        return path.equals("/swagger-ui")
+                || path.startsWith("/swagger-ui/")
+                || path.equals("/swagger-ui.html")
+                || path.equals("/swagger-services-config")
+                || path.startsWith("/service-docs/")
+                || path.equals("/v3/api-docs")
+                || path.startsWith("/v3/api-docs/")
+                || path.equals("/actuator/health")
+                || path.startsWith("/actuator/health/");
+    }
+
+    private static String stripTrailingSlash(String path) {
+        if (path.length() > 1 && path.endsWith("/")) {
+            return path.substring(0, path.length() - 1);
+        }
+        return path;
+    }
+
+    private static String bearerToken(String authorization) {
+        if (authorization == null || !authorization.startsWith(BEARER_PREFIX)) {
+            return null;
+        }
+        String token = authorization.substring(BEARER_PREFIX.length()).trim();
+        return token.isEmpty() ? null : token;
+    }
+
+    private static ServerWebExchange withoutClientIdentity(ServerWebExchange exchange, String accountId) {
+        ServerHttpRequest request = exchange.getRequest().mutate()
+                .headers(headers -> {
+                    headers.remove(ACCOUNT_ID_HEADER);
+                    headers.remove(INTERNAL_TOKEN_HEADER);
+                    if (accountId != null) {
+                        headers.set(ACCOUNT_ID_HEADER, accountId);
+                    }
+                })
+                .build();
+        return exchange.mutate().request(request).build();
+    }
+
+    private static Mono<Void> unauthorized(ServerWebExchange exchange) {
+        byte[] body = "{\"code\":\"UNAUTHORIZED\",\"message\":\"인증이 필요합니다.\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
+        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        return exchange.getResponse().writeWith(Mono.just(exchange.getResponse().bufferFactory().wrap(body)));
+    }
+}
