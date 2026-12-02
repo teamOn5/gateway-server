@@ -95,6 +95,14 @@ spring:
             - Path=/shop-service/**
           filters:
             - StripPrefix=1
+
+        # Coupon Service
+        - id: coupon-service
+          uri: lb://coupon-service
+          predicates:
+            - Path=/coupon-service/**
+          filters:
+            - StripPrefix=1
             
 
 springdoc:
@@ -119,7 +127,9 @@ springdoc:
       #   url: /live-service/v3/api-docs
       # - name: 💬 Chat Service
       #   url: /chat-service/v3/api-docs
-
+      - name: 🎟️ Coupon Service
+        url: /coupon-service/v3/api-docs
+        
 eureka:
   client:
     service-url:
