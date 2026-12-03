@@ -9,6 +9,7 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
   cloud:
     service-registry:
       auto-registration:
@@ -34,36 +35,44 @@ spring:
         - id: auth-service
           uri: lb://user-auth-service
           predicates:
-            - Path=/api/v1/auth/**
+            - Path=/api/v1/auth/**,/api/auth/**
         - id: user-profile-service
           uri: lb://user-profile-service
           predicates:
-            - Path=/api/v1/profiles/**
+            - Path=/api/v1/profiles/**,/api/users/**
         - id: shop-service
           uri: lb://shop-service
           predicates:
-            - Path=/api/v1/shops/**
+            - Path=/api/v1/shops/**,/api/shop/**,/api/shops/**
         - id: live-service
           uri: lb://live-service
           predicates:
-            - Path=/api/v1/lives/**,/api/v1/seller/shops/*/lives/**
+            - Path=/api/v1/lives/**,/api/v1/seller/shops/*/lives/**,/api/live-service/**,/api/lives/**
         - id: notification-service
           uri: lb://notification-service
           predicates:
-            - Path=/api/v1/notifications/**,/api/v1/admin/notifications/**
+            - Path=/api/v1/notifications/**,/api/v1/admin/notifications/**,/api/notifications/**
         - id: order-service
           uri: lb://order-service
           predicates:
-            - Path=/api/v1/orders/**
+            - Path=/api/v1/orders/**,/api/order/**,/api/orders/**
         - id: product-service
           uri: lb://product-service
           predicates:
-            - Path=/api/v1/products/**
+            - Path=/api/v1/products/**,/api/product/**,/api/products/**
         - id: shortform-service
           uri: lb://shortform-service
           predicates:
-            - Path=/api/v1/shortforms/**
+            - Path=/api/v1/shortforms/**,/api/shortform/**,/api/shortforms/**
+        - id: category-service
+          uri: lb://category-service
+          predicates:
+            - Path=/api/v1/categories/**,/api/categories/**
         - id: coupon-service
+          uri: lb://coupon-service
+          predicates:
+            - Path=/api/v1/coupons/**,/api/coupon-service/**,/api/coupons/**
+        - id: coupon-service-strip
           uri: lb://coupon-service
           predicates:
             - Path=/coupon-service/**
