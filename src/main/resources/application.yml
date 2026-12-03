@@ -32,6 +32,14 @@ spring:
           filters:
             - StripPrefix=1
 
+        # User Profile Service (spring.application.name: user-profile-service)
+        - id: user-profile-service
+          uri: lb://user-profile-service
+          predicates:
+            - Path=/user-profile-service/**
+          filters:
+            - StripPrefix=1
+
         # Member Service
         - id: member-service
           uri: lb://member-service
