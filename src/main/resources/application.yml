@@ -122,13 +122,13 @@ springdoc:
     urls:
       - name: 🔔 Notification Service
         url: /notification-service/api/notifications/v3/api-docs
+      - name: 🛒 Order Service
+        url: /order-service/api/order-service/v3/api-docs
       # 현재 노트북 로컬 환경에 미구동된 서비스는 필요 시 주석 해제하여 사용
       # - name: 👤 Member Service
       #   url: /member-service/v3/api-docs
       # - name: 📦 Product Service
       #   url: /product-service/v3/api-docs
-      # - name: 🛒 Order Service
-      #   url: /order-service/v3/api-docs
       # - name: 💳 Payment Service
       #   url: /payment-service/v3/api-docs
       # - name: 📺 Live Service
