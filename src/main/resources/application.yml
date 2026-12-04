@@ -3,12 +3,19 @@ server:
   forward-headers-strategy: framework
 
 spring:
+  # IDE 실행은 OS 환경 변수를 넣지 않는다. 비밀은 이 파일에 적지 않고 config/.env 에서 읽는다.
+  config:
+    import:
+      - optional:file:${CONFIG_DIR:./../config}/.env[.properties]
+      - optional:file:${CONFIG_DIR:./teamOn5/config}/.env[.properties]
+      - optional:file:${CONFIG_DIR:./config}/.env[.properties]
   application:
     name: gateway-service
   data:
     redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
+      host: ${REDIS_HOST:${SPRING_DATA_REDIS_HOST:localhost}}
+      port: ${REDIS_PORT:${SPRING_DATA_REDIS_PORT:6379}}
+      password: ${REDIS_PASSWORD:${SPRING_DATA_REDIS_PASSWORD:}}
   cloud:
     service-registry:
       auto-registration:
