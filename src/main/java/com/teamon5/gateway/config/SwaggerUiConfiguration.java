@@ -35,6 +35,7 @@ public class SwaggerUiConfiguration {
                           SwaggerUIBundle.plugins.DownloadUrl
                         ],
                         layout: 'StandaloneLayout',
+                        persistAuthorization: true,
                         validatorUrl: null
                       };
 

@@ -22,6 +22,8 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     private static final Logger log = LoggerFactory.getLogger(AccessIdentityGatewayFilter.class);
 
     public static final String ACCOUNT_ID_HEADER = "X-Account-Id";
+    public static final String USER_ID_HEADER = "X-User-Id";
+    public static final String USER_UUID_HEADER = "X-User-UUID";
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
     private static final String BEARER_PREFIX = "Bearer ";
 
@@ -42,7 +44,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
         if (!requiresAccessToken(request)) {
-            return chain.filter(withoutClientIdentity(exchange, null));
+            return chain.filter(withoutClientIdentity(exchange, optionalAccountId(request)));
         }
         String token = bearerToken(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
         if (token == null) {
@@ -59,7 +61,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
                     if (Boolean.TRUE.equals(revoked)) {
                         return unauthorized(exchange);
                     }
-                    log.info("사용자 키 전달: 액세스 토큰 sub={} 를 X-Account-Id 로 바꿔 {} {} 에 전달",
+                    log.info("사용자 키 전달: 액세스 토큰 sub={} 를 계정 헤더로 바꿔 {} {} 에 전달",
                             identity.accountId(), request.getMethod(), request.getURI().getPath());
                     return chain.filter(withoutClientIdentity(exchange, identity.accountId()));
                 })
@@ -122,13 +124,29 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         return token.isEmpty() ? null : token;
     }
 
+    private String optionalAccountId(ServerHttpRequest request) {
+        String token = bearerToken(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+        if (token == null) {
+            return null;
+        }
+        try {
+            return tokenCodec.parseAccessToken(token).accountId();
+        } catch (GatewayTokenCodec.InvalidAccessTokenException exception) {
+            return null;
+        }
+    }
+
     private static ServerWebExchange withoutClientIdentity(ServerWebExchange exchange, String accountId) {
         ServerHttpRequest request = exchange.getRequest().mutate()
                 .headers(headers -> {
                     headers.remove(ACCOUNT_ID_HEADER);
+                    headers.remove(USER_ID_HEADER);
+                    headers.remove(USER_UUID_HEADER);
                     headers.remove(INTERNAL_TOKEN_HEADER);
                     if (accountId != null) {
                         headers.set(ACCOUNT_ID_HEADER, accountId);
+                        headers.set(USER_ID_HEADER, accountId);
+                        headers.set(USER_UUID_HEADER, accountId);
                     }
                 })
                 .build();

@@ -1,0 +1,151 @@
+package com.teamon5.gateway.config;
+
+import java.util.Locale;
+import java.util.Set;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+/**
+ * 서비스가 직접 공개하는 문서의 계정 헤더를 게이트웨이 입구 기준으로 바꾼다.
+ * 호출자는 액세스 토큰만 넣고, 계정 헤더는 게이트웨이가 토큰에서 채운다.
+ */
+final class GatewayOpenApiRewriter {
+
+    static final String ACCESS_TOKEN_SCHEME = "accessToken";
+
+    private static final Set<String> METHODS = Set.of(
+            "get", "post", "put", "patch", "delete", "head", "options", "trace");
+    private static final Set<String> IDENTITY_HEADERS = Set.of(
+            "x-account-id", "x-user-id", "x-user-uuid", "x-internal-token", "authorization");
+
+    private final ObjectMapper objectMapper;
+
+    GatewayOpenApiRewriter(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    String rewrite(String body, String gatewayOrigin) {
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (!(root instanceof ObjectNode document)) {
+                return body;
+            }
+            replaceServer(document, gatewayOrigin);
+            addAccessTokenScheme(document);
+            JsonNode paths = document.get("paths");
+            if (paths instanceof ObjectNode pathItems) {
+                pathItems.properties().forEach(entry -> rewritePath(document, entry.getValue()));
+            }
+            return objectMapper.writeValueAsString(document);
+        } catch (Exception exception) {
+            return body;
+        }
+    }
+
+    private void replaceServer(ObjectNode document, String gatewayOrigin) {
+        ArrayNode servers = objectMapper.createArrayNode();
+        ObjectNode server = objectMapper.createObjectNode();
+        server.put("url", gatewayOrigin);
+        server.put("description", "게이트웨이. 액세스 토큰을 계정 헤더로 바꿔 서비스에 전달한다.");
+        servers.add(server);
+        document.set("servers", servers);
+    }
+
+    private void addAccessTokenScheme(ObjectNode document) {
+        ObjectNode components = document.withObject("components");
+        ObjectNode schemes = components.withObject("securitySchemes");
+        ObjectNode scheme = schemes.putObject(ACCESS_TOKEN_SCHEME);
+        scheme.put("type", "http");
+        scheme.put("scheme", "bearer");
+        scheme.put("bearerFormat", "JWT");
+        scheme.put("description", "로그인 응답의 accessToken. Bearer 없이 값만 넣는다.");
+    }
+
+    private void rewritePath(ObjectNode document, JsonNode pathItem) {
+        if (!(pathItem instanceof ObjectNode path)) {
+            return;
+        }
+        boolean pathNeedsToken = removeIdentityParameters(document, path);
+        path.properties().forEach(entry -> {
+            if (!METHODS.contains(entry.getKey()) || !(entry.getValue() instanceof ObjectNode operation)) {
+                return;
+            }
+            boolean operationNeedsToken = removeIdentityParameters(document, operation);
+            if (pathNeedsToken || operationNeedsToken) {
+                requireAccessToken(operation);
+            }
+        });
+    }
+
+    private boolean removeIdentityParameters(ObjectNode document, ObjectNode node) {
+        JsonNode parameters = node.get("parameters");
+        if (!(parameters instanceof ArrayNode originals) || originals.isEmpty()) {
+            return false;
+        }
+        ArrayNode kept = objectMapper.createArrayNode();
+        boolean removed = false;
+        for (JsonNode parameter : originals) {
+            if (isIdentityHeader(document, parameter)) {
+                removed = true;
+            } else {
+                kept.add(parameter);
+            }
+        }
+        if (kept.isEmpty()) {
+            node.remove("parameters");
+        } else {
+            node.set("parameters", kept);
+        }
+        return removed;
+    }
+
+    private boolean isIdentityHeader(ObjectNode document, JsonNode parameter) {
+        JsonNode resolved = resolve(document, parameter);
+        if (resolved == null || !resolved.isObject()) {
+            return false;
+        }
+        if (!"header".equalsIgnoreCase(text(resolved, "in"))) {
+            return false;
+        }
+        String name = text(resolved, "name");
+        return name != null && IDENTITY_HEADERS.contains(name.toLowerCase(Locale.ROOT));
+    }
+
+    private JsonNode resolve(ObjectNode document, JsonNode parameter) {
+        String ref = text(parameter, "$ref");
+        if (ref == null || !ref.startsWith("#/")) {
+            return parameter;
+        }
+        JsonNode current = document;
+        for (String token : ref.substring(2).split("/")) {
+            if (current == null) {
+                return null;
+            }
+            current = current.get(token.replace("~1", "/").replace("~0", "~"));
+        }
+        return current;
+    }
+
+    private void requireAccessToken(ObjectNode operation) {
+        ArrayNode security = operation.withArray("security");
+        for (JsonNode requirement : security) {
+            if (requirement.has(ACCESS_TOKEN_SCHEME)) {
+                return;
+            }
+        }
+        ObjectNode requirement = security.addObject();
+        requirement.putArray(ACCESS_TOKEN_SCHEME);
+    }
+
+    private static String text(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        String text = value.asText();
+        return text.isBlank() ? null : text;
+    }
+}

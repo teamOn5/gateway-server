@@ -10,19 +10,17 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 
 @RestController
 public class ServiceApiDocsProxyController {
 
     private final WebClient webClient;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final GatewayOpenApiRewriter openApiRewriter;
 
     public ServiceApiDocsProxyController(@LoadBalanced WebClient.Builder loadBalancedWebClientBuilder) {
         this.webClient = loadBalancedWebClientBuilder.build();
+        this.openApiRewriter = new GatewayOpenApiRewriter(new ObjectMapper());
     }
 
     @GetMapping("/service-docs/{serviceId}/v3/api-docs")
@@ -39,25 +37,8 @@ public class ServiceApiDocsProxyController {
                 .bodyToMono(String.class)
                 .map(body -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
-                        .body(withGatewayServer(body, gatewayOrigin)))
+                        .body(openApiRewriter.rewrite(body, gatewayOrigin)))
                 .onErrorResume(exception -> Mono.just(ResponseEntity.notFound().build()));
-    }
-
-    private String withGatewayServer(String body, String gatewayOrigin) {
-        try {
-            JsonNode root = objectMapper.readTree(body);
-            if (root instanceof ObjectNode object) {
-                ArrayNode servers = objectMapper.createArrayNode();
-                ObjectNode server = objectMapper.createObjectNode();
-                server.put("url", gatewayOrigin);
-                servers.add(server);
-                object.set("servers", servers);
-                return objectMapper.writeValueAsString(object);
-            }
-        } catch (Exception ignored) {
-            return body;
-        }
-        return body;
     }
 
     private static String origin(ServerWebExchange exchange) {

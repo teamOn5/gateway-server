@@ -69,6 +69,7 @@ class AccessIdentityGatewayFilterTest {
                 MockServerHttpRequest.get("/api/v1/profiles/me")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(accountId, "access"))
                         .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
+                        .header(AccessIdentityGatewayFilter.USER_ID_HEADER, "forged-user")
                         .build());
 
         filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
@@ -78,6 +79,8 @@ class AccessIdentityGatewayFilterTest {
 
         HttpHeaders headers = forwarded.get().getRequest().getHeaders();
         assertThat(headers.getFirst(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER)).isEqualTo(accountId);
+        assertThat(headers.getFirst(AccessIdentityGatewayFilter.USER_ID_HEADER)).isEqualTo(accountId);
+        assertThat(headers.getFirst(AccessIdentityGatewayFilter.USER_UUID_HEADER)).isEqualTo(accountId);
         assertThat(codec.parseAccessToken(accessToken(accountId, "access")).accountId()).isEqualTo(accountId);
     }
 
@@ -129,6 +132,26 @@ class AccessIdentityGatewayFilterTest {
         }).block();
 
         assertThat(forwarded.get().getRequest().getHeaders().getFirst(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER)).isNull();
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst(AccessIdentityGatewayFilter.USER_ID_HEADER)).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @Test
+    void publicCatalogUsesAccessTokenWhenPresent() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        String accountId = "account-uuid";
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/lives")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(accountId, "access"))
+                        .header(AccessIdentityGatewayFilter.USER_ID_HEADER, "forged-user")
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst(AccessIdentityGatewayFilter.USER_ID_HEADER)).isEqualTo(accountId);
         assertThat(exchange.getResponse().getStatusCode()).isNull();
     }
 
