@@ -25,7 +25,7 @@ public final class GatewayServiceCatalog {
                 new ServiceDoc("live-service", "live-service", "/api/live-service/v3/api-docs"),
                 new ServiceDoc("shortform-service", "shortform-service", "/api/shortform/v3/api-docs"),
                 new ServiceDoc("product-service", "product-service", "/api/product/v3/api-docs"),
-                new ServiceDoc("category-service", "category-service", "/v3/api-docs")
+                new ServiceDoc("category-service", "category-service", "/api/category/v3/api-docs")
         );
     }
 
