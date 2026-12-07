@@ -25,6 +25,8 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     public static final String USER_ID_HEADER = "X-User-Id";
     public static final String USER_UUID_HEADER = "X-User-UUID";
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
+    public static final String USER_ROLE_HEADER = "X-User-Role";
+    private static final String ADMIN_API_PREFIX = "/api/v1/admin/";
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final GatewayTokenCodec tokenCodec;
@@ -44,7 +46,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
         if (!requiresAccessToken(request)) {
-            return chain.filter(withoutClientIdentity(exchange, optionalAccountId(request)));
+            return chain.filter(withoutClientIdentity(exchange, optionalIdentity(request)));
         }
         String token = bearerToken(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
         if (token == null) {
@@ -61,9 +63,14 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
                     if (Boolean.TRUE.equals(revoked)) {
                         return unauthorized(exchange);
                     }
-                    log.info("사용자 키 전달: 액세스 토큰 sub={} 를 계정 헤더로 바꿔 {} {} 에 전달",
-                            identity.accountId(), request.getMethod(), request.getURI().getPath());
-                    return chain.filter(withoutClientIdentity(exchange, identity.accountId()));
+                    if (isAdminApi(request.getURI().getPath()) && !identity.isManager()) {
+                        log.info("관리자 API 거절: sub={} role={} {} {}",
+                                identity.accountId(), identity.role(), request.getMethod(), request.getURI().getPath());
+                        return forbidden(exchange);
+                    }
+                    log.info("사용자 키 전달: 액세스 토큰 sub={} role={} 를 계정 헤더로 바꿔 {} {} 에 전달",
+                            identity.accountId(), identity.role(), request.getMethod(), request.getURI().getPath());
+                    return chain.filter(withoutClientIdentity(exchange, identity));
                 })
                 .onErrorResume(exception -> {
                     log.warn("폐기 목록 조회에 실패해 요청을 거절했습니다");
@@ -80,6 +87,11 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             return false;
         }
         return path.startsWith("/api/");
+    }
+
+    static boolean isAdminApi(String path) {
+        String normalized = stripTrailingSlash(path);
+        return "/api/v1/admin".equals(normalized) || normalized.startsWith(ADMIN_API_PREFIX);
     }
 
     private static boolean isAuthApi(String path) {
@@ -124,29 +136,34 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         return token.isEmpty() ? null : token;
     }
 
-    private String optionalAccountId(ServerHttpRequest request) {
+    private GatewayTokenCodec.AccessIdentity optionalIdentity(ServerHttpRequest request) {
         String token = bearerToken(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
         if (token == null) {
             return null;
         }
         try {
-            return tokenCodec.parseAccessToken(token).accountId();
+            return tokenCodec.parseAccessToken(token);
         } catch (GatewayTokenCodec.InvalidAccessTokenException exception) {
             return null;
         }
     }
 
-    private static ServerWebExchange withoutClientIdentity(ServerWebExchange exchange, String accountId) {
+    private static ServerWebExchange withoutClientIdentity(
+            ServerWebExchange exchange,
+            GatewayTokenCodec.AccessIdentity identity
+    ) {
         ServerHttpRequest request = exchange.getRequest().mutate()
                 .headers(headers -> {
                     headers.remove(ACCOUNT_ID_HEADER);
                     headers.remove(USER_ID_HEADER);
                     headers.remove(USER_UUID_HEADER);
                     headers.remove(INTERNAL_TOKEN_HEADER);
-                    if (accountId != null) {
-                        headers.set(ACCOUNT_ID_HEADER, accountId);
-                        headers.set(USER_ID_HEADER, accountId);
-                        headers.set(USER_UUID_HEADER, accountId);
+                    headers.remove(USER_ROLE_HEADER);
+                    if (identity != null) {
+                        headers.set(ACCOUNT_ID_HEADER, identity.accountId());
+                        headers.set(USER_ID_HEADER, identity.accountId());
+                        headers.set(USER_UUID_HEADER, identity.accountId());
+                        headers.set(USER_ROLE_HEADER, identity.role());
                     }
                 })
                 .build();
@@ -154,9 +171,16 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     }
 
     private static Mono<Void> unauthorized(ServerWebExchange exchange) {
-        byte[] body = "{\"code\":\"UNAUTHORIZED\",\"message\":\"인증이 필요합니다.\"}"
-                .getBytes(StandardCharsets.UTF_8);
-        exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
+        return reject(exchange, HttpStatus.UNAUTHORIZED, "{\"code\":\"UNAUTHORIZED\",\"message\":\"인증이 필요합니다.\"}");
+    }
+
+    private static Mono<Void> forbidden(ServerWebExchange exchange) {
+        return reject(exchange, HttpStatus.FORBIDDEN, "{\"code\":\"FORBIDDEN\",\"message\":\"접근 권한이 없습니다.\"}");
+    }
+
+    private static Mono<Void> reject(ServerWebExchange exchange, HttpStatus status, String json) {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponse().setStatusCode(status);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
         return exchange.getResponse().writeWith(Mono.just(exchange.getResponse().bufferFactory().wrap(body)));
     }
