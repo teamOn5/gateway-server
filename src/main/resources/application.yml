@@ -78,12 +78,6 @@ spring:
           uri: lb://coupon-service
           predicates:
             - Path=/api/v1/coupons/**,/api/coupon-service/**,/api/coupons/**
-        - id: coupon-service-strip
-          uri: lb://coupon-service
-          predicates:
-            - Path=/coupon-service/**
-          filters:
-            - StripPrefix=1
 
 # 통합 UI는 SwaggerUiConfiguration 이 제공하고, springdoc 기본 UI 는 끈다.
 springdoc:

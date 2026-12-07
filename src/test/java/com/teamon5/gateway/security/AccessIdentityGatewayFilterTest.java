@@ -274,6 +274,43 @@ class AccessIdentityGatewayFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
+    @Test
+    void nonApiRoutePathIsNotFoundEvenWithValidToken() {
+        for (String path : new String[] {
+                "/coupon-service/internal/v1/coupons/shops/1",
+                "/coupon-service/api/v1/admin/coupons",
+                "/coupon-service/api/v1/test/coupons"}) {
+            AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+            MockServerWebExchange exchange = MockServerWebExchange.from(
+                    MockServerHttpRequest.get(path)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-1", "access", "MANAGER"))
+                            .build());
+
+            filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+                forwarded.set(next);
+                return Mono.empty();
+            }).block();
+
+            assertThat(forwarded.get()).as(path).isNull();
+            assertThat(exchange.getResponse().getStatusCode()).as(path).isEqualTo(HttpStatus.NOT_FOUND);
+        }
+    }
+
+    @Test
+    void publicInfrastructurePathStillPasses() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/actuator/health").build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
     private AccessIdentityGatewayFilter filter(RevokedAccessTokenLookup lookup) {
         return new AccessIdentityGatewayFilter(codec, lookup);
     }
