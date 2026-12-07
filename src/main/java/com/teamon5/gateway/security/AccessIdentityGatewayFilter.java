@@ -45,6 +45,10 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
+        if (!isAllowedRoutePath(request.getURI().getPath())) {
+            log.info("게이트웨이 라우트 거절: /api/ 밖 경로 {} {}", request.getMethod(), request.getURI().getPath());
+            return notFound(exchange);
+        }
         if (!requiresAccessToken(request)) {
             return chain.filter(withoutClientIdentity(exchange, optionalIdentity(request)));
         }
@@ -87,6 +91,15 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             return false;
         }
         return path.startsWith("/api/");
+    }
+
+    /**
+     * 게이트웨이 라우트로 들어온 요청은 /api/ 경로와 공개 인프라 경로만 통과시킨다.
+     * /api/ 밖 경로는 토큰 검사를 받지 않으므로, 그런 라우트가 생겨도 인증을 우회하지 못하게 기본으로 막는다.
+     * 게이트웨이 자체 컨트롤러(/, /service-docs, /swagger-services-config)와 actuator 는 이 필터를 거치지 않는다.
+     */
+    static boolean isAllowedRoutePath(String path) {
+        return path.startsWith("/api/") || isPublicInfrastructure(path);
     }
 
     static boolean isAdminApi(String path) {
@@ -172,6 +185,10 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
 
     private static Mono<Void> unauthorized(ServerWebExchange exchange) {
         return reject(exchange, HttpStatus.UNAUTHORIZED, "{\"code\":\"UNAUTHORIZED\",\"message\":\"인증이 필요합니다.\"}");
+    }
+
+    private static Mono<Void> notFound(ServerWebExchange exchange) {
+        return reject(exchange, HttpStatus.NOT_FOUND, "{\"code\":\"NOT_FOUND\",\"message\":\"요청한 경로를 찾을 수 없습니다.\"}");
     }
 
     private static Mono<Void> forbidden(ServerWebExchange exchange) {
