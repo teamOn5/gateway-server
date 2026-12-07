@@ -31,10 +31,16 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
 
     private final GatewayTokenCodec tokenCodec;
     private final RevokedAccessTokenLookup revokedAccessTokenLookup;
+    private final InternalTokenSigner internalTokenSigner;
 
-    public AccessIdentityGatewayFilter(GatewayTokenCodec tokenCodec, RevokedAccessTokenLookup revokedAccessTokenLookup) {
+    public AccessIdentityGatewayFilter(
+            GatewayTokenCodec tokenCodec,
+            RevokedAccessTokenLookup revokedAccessTokenLookup,
+            InternalTokenSigner internalTokenSigner
+    ) {
         this.tokenCodec = tokenCodec;
         this.revokedAccessTokenLookup = revokedAccessTokenLookup;
+        this.internalTokenSigner = internalTokenSigner;
     }
 
     @Override
@@ -161,7 +167,11 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         }
     }
 
-    private static ServerWebExchange withoutClientIdentity(
+    /**
+     * 클라이언트가 보낸 신원 헤더를 모두 지우고, 토큰에서 읽은 값과 gateway 서명을 다시 넣는다.
+     * X-Internal-Token 은 비로그인 요청에도 넣어, 서비스가 gateway 경유 여부를 항상 확인할 수 있게 한다.
+     */
+    private ServerWebExchange withoutClientIdentity(
             ServerWebExchange exchange,
             GatewayTokenCodec.AccessIdentity identity
     ) {
@@ -178,6 +188,10 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
                         headers.set(USER_UUID_HEADER, identity.accountId());
                         headers.set(USER_ROLE_HEADER, identity.role());
                     }
+                    String accountId = identity == null ? null : identity.accountId();
+                    String role = identity == null ? null : identity.role();
+                    internalTokenSigner.sign(accountId, role)
+                            .ifPresent(token -> headers.set(INTERNAL_TOKEN_HEADER, token));
                 })
                 .build();
         return exchange.mutate().request(request).build();

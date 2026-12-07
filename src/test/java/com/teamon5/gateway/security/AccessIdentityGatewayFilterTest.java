@@ -10,8 +10,14 @@ import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import javax.crypto.Mac;
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.Date;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,6 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AccessIdentityGatewayFilterTest {
 
     private static final String ACCESS_SECRET = "test-only-jwt-secret-key-at-least-32-bytes-long";
+    private static final String INTERNAL_SECRET = "test-only-internal-token-secret-32-bytes-long";
+    private static final Instant NOW = Instant.parse("2026-12-07T00:00:00Z");
 
     private final GatewayTokenCodec codec = codec();
 
@@ -311,8 +319,77 @@ class AccessIdentityGatewayFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isNull();
     }
 
+    @Test
+    void validTokenAddsSignedInternalTokenAndReplacesForgedOne() throws Exception {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/orders")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "access", "SELLER"))
+                        .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token")
+                        .build());
+
+        signingFilter().filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        HttpHeaders headers = forwarded.get().getRequest().getHeaders();
+        assertThat(headers.get(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER))
+                .containsExactly(expectedToken("account-uuid", "SELLER"));
+    }
+
+    @Test
+    void publicRequestGetsInternalTokenWithEmptyIdentity() throws Exception {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/login")
+                        .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token")
+                        .build());
+
+        signingFilter().filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get().getRequest().getHeaders().get(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER))
+                .containsExactly(expectedToken("", ""));
+    }
+
+    @Test
+    void signatureChangesWhenIdentityChanges() {
+        InternalTokenSigner signer = new InternalTokenSigner(INTERNAL_SECRET, fixedClock());
+
+        assertThat(signer.sign("account-uuid", "MEMBER")).isNotEqualTo(signer.sign("account-uuid", "MANAGER"));
+        assertThat(signer.sign("account-uuid", "MEMBER")).isNotEqualTo(signer.sign("other-uuid", "MEMBER"));
+    }
+
+    @Test
+    void shortInternalSecretFailsAtStartup() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new InternalTokenSigner("too-short", fixedClock()))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
     private AccessIdentityGatewayFilter filter(RevokedAccessTokenLookup lookup) {
-        return new AccessIdentityGatewayFilter(codec, lookup);
+        // 서명 키가 없으면 X-Internal-Token 을 넣지 않는다. 기존 테스트는 이 상태에서 위조 헤더 제거만 본다.
+        return new AccessIdentityGatewayFilter(codec, lookup, new InternalTokenSigner(null, fixedClock()));
+    }
+
+    private AccessIdentityGatewayFilter signingFilter() {
+        return new AccessIdentityGatewayFilter(
+                codec, tokenId -> Mono.just(false), new InternalTokenSigner(INTERNAL_SECRET, fixedClock()));
+    }
+
+    private static Clock fixedClock() {
+        return Clock.fixed(NOW, ZoneOffset.UTC);
+    }
+
+    /** 서비스가 쓸 검증 방식을 그대로 따라 기대값을 만든다. */
+    private static String expectedToken(String accountId, String role) throws Exception {
+        long issuedAt = NOW.getEpochSecond();
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(INTERNAL_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        byte[] digest = mac.doFinal(("v1\n" + issuedAt + "\n" + accountId + "\n" + role).getBytes(StandardCharsets.UTF_8));
+        return "v1." + issuedAt + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
     }
 
     private static GatewayTokenCodec codec() {
