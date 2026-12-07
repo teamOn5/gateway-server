@@ -169,6 +169,111 @@ class AccessIdentityGatewayFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
+    @Test
+    void validTokenForwardsRoleAndDropsClientRole() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/orders")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "access", "SELLER"))
+                        .header(AccessIdentityGatewayFilter.USER_ROLE_HEADER, "MANAGER")
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get().getRequest().getHeaders().get(AccessIdentityGatewayFilter.USER_ROLE_HEADER))
+                .containsExactly("SELLER");
+    }
+
+    @Test
+    void tokenWithoutRoleIsForwardedAsMember() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/orders")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "access", null))
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst(AccessIdentityGatewayFilter.USER_ROLE_HEADER))
+                .isEqualTo("MEMBER");
+    }
+
+    @Test
+    void unknownRoleIsForwardedAsMember() {
+        assertThat(codec.parseAccessToken(accessToken("account-uuid", "access", "ROOT")).role()).isEqualTo("MEMBER");
+        assertThat(codec.parseAccessToken(accessToken("account-uuid", "access", "seller")).role()).isEqualTo("SELLER");
+    }
+
+    @Test
+    void publicPathWithoutTokenDropsClientRole() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/login")
+                        .header(AccessIdentityGatewayFilter.USER_ROLE_HEADER, "MANAGER")
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst(AccessIdentityGatewayFilter.USER_ROLE_HEADER)).isNull();
+    }
+
+    @Test
+    void adminApiRejectsNonManager() {
+        for (String role : new String[] {"MEMBER", "SELLER", null}) {
+            AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+            MockServerWebExchange exchange = MockServerWebExchange.from(
+                    MockServerHttpRequest.get("/api/v1/admin/categories")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "access", role))
+                            .header(AccessIdentityGatewayFilter.USER_ROLE_HEADER, "MANAGER")
+                            .build());
+
+            filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+                forwarded.set(next);
+                return Mono.empty();
+            }).block();
+
+            assertThat(forwarded.get()).isNull();
+            assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+    }
+
+    @Test
+    void adminApiAllowsManager() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/admin/notifications")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("manager-uuid", "access", "MANAGER"))
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst(AccessIdentityGatewayFilter.USER_ROLE_HEADER))
+                .isEqualTo("MANAGER");
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @Test
+    void adminApiWithoutTokenIsUnauthorized() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/admin/categories").build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> Mono.empty()).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
     private AccessIdentityGatewayFilter filter(RevokedAccessTokenLookup lookup) {
         return new AccessIdentityGatewayFilter(codec, lookup);
     }
@@ -180,12 +285,20 @@ class AccessIdentityGatewayFilterTest {
     }
 
     private static String accessToken(String accountId, String type) {
+        return accessToken(accountId, type, null);
+    }
+
+    private static String accessToken(String accountId, String type, String role) {
         SecretKey key = Keys.hmacShaKeyFor(ACCESS_SECRET.getBytes(StandardCharsets.UTF_8));
         Date now = new Date();
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .id(UUID.randomUUID().toString())
                 .subject(accountId)
-                .claim("type", type)
+                .claim("type", type);
+        if (role != null) {
+            builder.claim("role", role);
+        }
+        return builder
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + 3_600_000))
                 .signWith(key)

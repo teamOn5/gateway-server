@@ -7,6 +7,8 @@ import io.jsonwebtoken.security.Keys;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Set;
 
 import org.springframework.stereotype.Component;
 
@@ -14,6 +16,10 @@ import org.springframework.stereotype.Component;
 public class GatewayTokenCodec {
 
     private static final String ACCESS_TYPE = "access";
+    private static final String ROLE_CLAIM = "role";
+    public static final String DEFAULT_ROLE = "MEMBER";
+    public static final String MANAGER_ROLE = "MANAGER";
+    private static final Set<String> KNOWN_ROLES = Set.of(DEFAULT_ROLE, "SELLER", MANAGER_ROLE);
 
     private final SecretKey accessKey;
 
@@ -30,7 +36,7 @@ public class GatewayTokenCodec {
             if (!ACCESS_TYPE.equals(type) || isBlank(accountId) || isBlank(tokenId) || claims.getExpiration() == null) {
                 throw new InvalidAccessTokenException();
             }
-            return new AccessIdentity(accountId, tokenId);
+            return new AccessIdentity(accountId, tokenId, role(claims.get(ROLE_CLAIM)));
         } catch (JwtException | IllegalArgumentException exception) {
             throw new InvalidAccessTokenException();
         }
@@ -43,11 +49,26 @@ public class GatewayTokenCodec {
         return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * role claim 이 없거나(이전 토큰) 모르는 값이면 가장 낮은 권한인 MEMBER 로 본다.
+     */
+    private static String role(Object claim) {
+        if (!(claim instanceof String value) || value.isBlank()) {
+            return DEFAULT_ROLE;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        return KNOWN_ROLES.contains(normalized) ? normalized : DEFAULT_ROLE;
+    }
+
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
     }
 
-    public record AccessIdentity(String accountId, String tokenId) {
+    public record AccessIdentity(String accountId, String tokenId, String role) {
+
+        public boolean isManager() {
+            return MANAGER_ROLE.equals(role);
+        }
     }
 
     public static class InvalidAccessTokenException extends RuntimeException {
