@@ -1,0 +1,24 @@
+networks:
+  spharos:
+    external: true
+
+services:
+  gateway-service:
+    container_name: app-gateway-dev
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    networks:
+      - spharos
+    environment:
+      - SPRING_PROFILES_ACTIVE=dev
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka:8761/eureka/
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=redis1234
+      - JWT_SECRET=${JWT_SECRET:-livepick-local-dev-jwt-secret-key-at-least-32-bytes-long!}
+      - HOST_IP=192.168.10.141
+      - HOST_PORT=8080
+    restart: always

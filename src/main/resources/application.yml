@@ -1,11 +1,25 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
   forward-headers-strategy: framework
 
 spring:
+  # IDE 실행은 OS 환경 변수를 넣지 않는다. 비밀은 이 파일에 적지 않고 config/.env 에서 읽는다.
+  config:
+    import:
+      - optional:file:${CONFIG_DIR:./../config}/.env[.properties]
+      - optional:file:${CONFIG_DIR:./teamOn5/config}/.env[.properties]
+      - optional:file:${CONFIG_DIR:./config}/.env[.properties]
   application:
     name: gateway-service
+  data:
+    redis:
+      host: ${REDIS_HOST:${SPRING_DATA_REDIS_HOST:localhost}}
+      port: ${REDIS_PORT:${SPRING_DATA_REDIS_PORT:6379}}
+      password: ${REDIS_PASSWORD:${SPRING_DATA_REDIS_PASSWORD:}}
   cloud:
+    service-registry:
+      auto-registration:
+        fail-fast: false
     gateway:
       globalcors:
         cors-configurations:
@@ -21,123 +35,64 @@ spring:
             allowedHeaders: "*"
       discovery:
         locator:
-          enabled: true
-          lower-case-service-id: true
+          # /{serviceId}/** 를 열면 인증 필터를 우회하는 경로가 생긴다.
+          enabled: false
       routes:
-        # User Service (Auth + Member + Seller + Manager)
-        - id: user-service
-          uri: lb://user-service
+        - id: auth-service
+          uri: lb://user-auth-service
           predicates:
-            - Path=/user-service/**
-          filters:
-            - StripPrefix=1
-
-        # User Profile Service (spring.application.name: user-profile-service)
+            - Path=/api/v1/auth/**,/api/auth/**
         - id: user-profile-service
           uri: lb://user-profile-service
           predicates:
-            - Path=/user-profile-service/**
-          filters:
-            - StripPrefix=1
-
-        # Member Service
-        - id: member-service
-          uri: lb://member-service
-          predicates:
-            - Path=/member-service/**
-          filters:
-            - StripPrefix=1
-
-        # Product Service
-        - id: product-service
-          uri: lb://product-service
-          predicates:
-            - Path=/product-service/**
-          filters:
-            - StripPrefix=1
-
-        # Order Service
-        - id: order-service
-          uri: lb://order-service
-          predicates:
-            - Path=/order-service/**
-          filters:
-            - StripPrefix=1
-
-        # Payment Service
-        - id: payment-service
-          uri: lb://payment-service
-          predicates:
-            - Path=/payment-service/**
-          filters:
-            - StripPrefix=1
-
-        # Live Service
-        - id: live-service
-          uri: lb://live-service
-          predicates:
-            - Path=/live-service/**
-          filters:
-            - StripPrefix=1
-
-        # Chat Service
-        - id: chat-service
-          uri: lb://chat-service
-          predicates:
-            - Path=/chat-service/**
-          filters:
-            - StripPrefix=1
-
-        # Notification Service
-        - id: notification-service
-          uri: lb://notification-service
-          predicates:
-            - Path=/notification-service/**
-          filters:
-            - StripPrefix=1
-
-        # Shop Service
+            - Path=/api/v1/profiles/**,/api/users/**
         - id: shop-service
           uri: lb://shop-service
           predicates:
-            - Path=/shop-service/**
-          filters:
-            - StripPrefix=1
-
-        # Coupon Service
+            - Path=/api/v1/shops/**,/api/shop/**,/api/shops/**
+        - id: live-service
+          uri: lb://live-service
+          predicates:
+            - Path=/api/v1/lives/**,/api/v1/seller/shops/*/lives/**,/api/live-service/**,/api/lives/**
+        - id: notification-service
+          uri: lb://notification-service
+          predicates:
+            - Path=/api/v1/notifications/**,/api/v1/admin/notifications/**,/api/notifications/**
+        - id: order-service
+          uri: lb://order-service
+          predicates:
+            - Path=/api/v1/orders/**,/api/v1/seller/shops/*/orders/**,/api/order/**,/api/orders/**
+        - id: product-service
+          uri: lb://product-service
+          predicates:
+            - Path=/api/v1/products/**,/api/product/**,/api/products/**
+        - id: shortform-service
+          uri: lb://shortform-service
+          predicates:
+            - Path=/api/v1/shortforms/**,/api/shortform/**,/api/shortforms/**
+        - id: category-service
+          uri: lb://category-service
+          predicates:
+            - Path=/api/v1/categories/**,/api/categories/**
         - id: coupon-service
           uri: lb://coupon-service
           predicates:
-            - Path=/coupon-service/**
-          filters:
-            - StripPrefix=1
-            
+            - Path=/api/v1/coupons/**,/api/coupon-service/**,/api/coupons/**
 
+# 통합 UI는 SwaggerUiConfiguration 이 제공하고, springdoc 기본 UI 는 끈다.
 springdoc:
   api-docs:
-    enabled: true
+    enabled: false
   swagger-ui:
-    enabled: true
-    path: /swagger-ui.html
-    urls:
-      - name: 🔔 Notification Service
-        url: /notification-service/api/notifications/v3/api-docs
-      - name: 🛒 Order Service
-        url: /order-service/api/order-service/v3/api-docs
-      # 현재 노트북 로컬 환경에 미구동된 서비스는 필요 시 주석 해제하여 사용
-      # - name: 👤 Member Service
-      #   url: /member-service/v3/api-docs
-      # - name: 📦 Product Service
-      #   url: /product-service/v3/api-docs
-      # - name: 💳 Payment Service
-      #   url: /payment-service/v3/api-docs
-      # - name: 📺 Live Service
-      #   url: /live-service/v3/api-docs
-      # - name: 💬 Chat Service
-      #   url: /chat-service/v3/api-docs
-      - name: 🎟️ Coupon Service
-        url: /coupon-service/v3/api-docs
-        
+    enabled: false
+
+gateway:
+  auth:
+    jwt-secret: ${JWT_SECRET}
+    revocation: redis
+    # 서비스로 넘기는 X-Internal-Token 서명 키(32바이트 이상). 비우면 헤더를 넣지 않는다.
+    internal-token-secret: ${INTERNAL_TOKEN_SECRET:}
+
 eureka:
   client:
     service-url:
@@ -145,6 +100,8 @@ eureka:
     register-with-eureka: true
     fetch-registry: true
   instance:
+    # 입구는 8080 하나다. 난수 ID는 재시작마다 새 등록을 남겨 이전 인스턴스가 계속 보인다.
+    instance-id: ${spring.application.name}:${server.port}
     prefer-ip-address: true
 
 management:
@@ -155,3 +112,6 @@ management:
   endpoint:
     health:
       show-details: always
+  health:
+    redis:
+      enabled: false
