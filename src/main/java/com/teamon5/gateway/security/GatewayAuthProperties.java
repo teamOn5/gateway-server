@@ -9,6 +9,7 @@ public class GatewayAuthProperties {
 
     private String jwtSecret;
     private String revocation = "redis";
+    private String internalTokenSecret;
 
     public String getJwtSecret() {
         return jwtSecret;
@@ -24,5 +25,13 @@ public class GatewayAuthProperties {
 
     public void setRevocation(String revocation) {
         this.revocation = revocation;
+    }
+
+    public String getInternalTokenSecret() {
+        return internalTokenSecret;
+    }
+
+    public void setInternalTokenSecret(String internalTokenSecret) {
+        this.internalTokenSecret = internalTokenSecret;
     }
 }

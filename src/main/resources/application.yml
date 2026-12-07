@@ -90,6 +90,8 @@ gateway:
   auth:
     jwt-secret: ${JWT_SECRET}
     revocation: redis
+    # 서비스로 넘기는 X-Internal-Token 서명 키(32바이트 이상). 비우면 헤더를 넣지 않는다.
+    internal-token-secret: ${INTERNAL_TOKEN_SECRET:}
 
 eureka:
   client:
