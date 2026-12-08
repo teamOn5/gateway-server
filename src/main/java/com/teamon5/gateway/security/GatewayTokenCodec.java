@@ -18,8 +18,9 @@ public class GatewayTokenCodec {
     private static final String ACCESS_TYPE = "access";
     private static final String ROLE_CLAIM = "role";
     public static final String DEFAULT_ROLE = "MEMBER";
+    public static final String SELLER_ROLE = "SELLER";
     public static final String MANAGER_ROLE = "MANAGER";
-    private static final Set<String> KNOWN_ROLES = Set.of(DEFAULT_ROLE, "SELLER", MANAGER_ROLE);
+    private static final Set<String> KNOWN_ROLES = Set.of(DEFAULT_ROLE, SELLER_ROLE, MANAGER_ROLE);
 
     private final SecretKey accessKey;
 
@@ -68,6 +69,10 @@ public class GatewayTokenCodec {
 
         public boolean isManager() {
             return MANAGER_ROLE.equals(role);
+        }
+
+        public boolean isSellerOrManager() {
+            return SELLER_ROLE.equals(role) || isManager();
         }
     }
 

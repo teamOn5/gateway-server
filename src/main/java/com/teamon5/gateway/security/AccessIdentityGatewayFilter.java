@@ -27,6 +27,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
     public static final String USER_ROLE_HEADER = "X-User-Role";
     private static final String ADMIN_API_PREFIX = "/api/v1/admin/";
+    private static final String SELLER_API_PREFIX = "/api/v1/seller/";
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final GatewayTokenCodec tokenCodec;
@@ -73,9 +74,15 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
                     if (Boolean.TRUE.equals(revoked)) {
                         return unauthorized(exchange);
                     }
-                    if (isAdminApi(request.getURI().getPath()) && !identity.isManager()) {
+                    String path = request.getURI().getPath();
+                    if (isAdminApi(path) && !identity.isManager()) {
                         log.info("관리자 API 거절: sub={} role={} {} {}",
-                                identity.accountId(), identity.role(), request.getMethod(), request.getURI().getPath());
+                                identity.accountId(), identity.role(), request.getMethod(), path);
+                        return forbidden(exchange);
+                    }
+                    if (isSellerApi(path) && !identity.isSellerOrManager()) {
+                        log.info("셀러 API 거절: sub={} role={} {} {}",
+                                identity.accountId(), identity.role(), request.getMethod(), path);
                         return forbidden(exchange);
                     }
                     log.info("사용자 키 전달: 액세스 토큰 sub={} role={} 를 계정 헤더로 바꿔 {} {} 에 전달",
@@ -111,6 +118,14 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     static boolean isAdminApi(String path) {
         String normalized = stripTrailingSlash(path);
         return "/api/v1/admin".equals(normalized) || normalized.startsWith(ADMIN_API_PREFIX);
+    }
+
+    /**
+     * 셀러 API 는 SELLER 또는 MANAGER 만 통과시킨다. 어느 상점의 관리자인지는 각 서비스가 따로 확인한다.
+     */
+    static boolean isSellerApi(String path) {
+        String normalized = stripTrailingSlash(path);
+        return "/api/v1/seller".equals(normalized) || normalized.startsWith(SELLER_API_PREFIX);
     }
 
     private static boolean isAuthApi(String path) {
