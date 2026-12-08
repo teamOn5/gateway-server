@@ -273,6 +273,79 @@ class AccessIdentityGatewayFilterTest {
     }
 
     @Test
+    void sellerApiRejectsMember() {
+        for (String role : new String[] {"MEMBER", null, "UNKNOWN"}) {
+            for (String path : new String[] {
+                    "/api/v1/seller/shops/shop-1/orders",
+                    "/api/v1/seller/shops/shop-1/lives/live-1",
+                    "/api/v1/seller/shop/shop-1",
+                    "/api/v1/seller"}) {
+                AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+                MockServerWebExchange exchange = MockServerWebExchange.from(
+                        MockServerHttpRequest.post(path)
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "access", role))
+                                .header(AccessIdentityGatewayFilter.USER_ROLE_HEADER, "SELLER")
+                                .build());
+
+                filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+                    forwarded.set(next);
+                    return Mono.empty();
+                }).block();
+
+                assertThat(forwarded.get()).as(role + " " + path).isNull();
+                assertThat(exchange.getResponse().getStatusCode()).as(role + " " + path).isEqualTo(HttpStatus.FORBIDDEN);
+            }
+        }
+    }
+
+    @Test
+    void sellerApiAllowsSellerAndManager() {
+        for (String role : new String[] {"SELLER", "MANAGER", "seller"}) {
+            AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+            MockServerWebExchange exchange = MockServerWebExchange.from(
+                    MockServerHttpRequest.get("/api/v1/seller/shops/shop-1/orders/")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("seller-uuid", "access", role))
+                            .build());
+
+            filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+                forwarded.set(next);
+                return Mono.empty();
+            }).block();
+
+            assertThat(forwarded.get()).as(role).isNotNull();
+            assertThat(forwarded.get().getRequest().getHeaders().getFirst(AccessIdentityGatewayFilter.USER_ROLE_HEADER))
+                    .isEqualTo(role.toUpperCase());
+            assertThat(exchange.getResponse().getStatusCode()).isNull();
+        }
+    }
+
+    @Test
+    void sellerApiWithoutTokenIsUnauthorized() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/seller/shops/shop-1/orders").build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> Mono.empty()).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void sellerLookingPathsOutsidePrefixAreNotRoleChecked() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/sellers-guide")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("member-uuid", "access", "MEMBER"))
+                        .build());
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNotNull();
+    }
+
+    @Test
     void adminApiWithoutTokenIsUnauthorized() {
         MockServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.get("/api/v1/admin/categories").build());
