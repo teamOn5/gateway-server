@@ -61,7 +61,7 @@ spring:
         - id: order-service
           uri: lb://order-service
           predicates:
-            - Path=/api/v1/orders/**,/api/v1/seller/shops/*/orders/**,/api/order/**,/api/orders/**
+            - Path=/api/v1/orders/**,/api/v1/seller/shops/*/orders/**,/api/v1/payments/**,/api/order/**,/api/orders/**
         - id: product-service
           uri: lb://product-service
           predicates:
