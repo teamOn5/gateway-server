@@ -39,14 +39,37 @@ jobs:
           docker push $IMAGE_NAME:latest
           docker push $IMAGE_NAME:${{ github.sha }}
 
-      - name: 6. 백엔드 EC2 원격 자동 배포
+      - name: 6. 내부 토큰 서명 키 확인
+        env:
+          INTERNAL_TOKEN_SECRET: ${{ secrets.INTERNAL_TOKEN_SECRET }}
+        run: |
+          if [ -z "$INTERNAL_TOKEN_SECRET" ]; then
+            echo "::warning::INTERNAL_TOKEN_SECRET 이 비어 있어 gateway.env 를 바꾸지 않습니다 (서비스 ENFORCE 시 401)"
+          elif [ "$(printf '%s' "$INTERNAL_TOKEN_SECRET" | wc -c)" -lt 32 ]; then
+            echo "::error::INTERNAL_TOKEN_SECRET 은 32바이트 이상이어야 합니다"
+            exit 1
+          fi
+
+      - name: 7. 백엔드 EC2 원격 자동 배포
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          INTERNAL_TOKEN_SECRET: ${{ secrets.INTERNAL_TOKEN_SECRET }}
         with:
           host: 15.164.172.146
           username: ubuntu
           key: ${{ secrets.EC2_SSH_KEY }}
+          envs: INTERNAL_TOKEN_SECRET
           script: |
             cd ~/infra-backend
+            # gateway.env 의 INTERNAL_TOKEN_SECRET 한 줄만 조직 시크릿 값으로 바꾼다 (JWT_SECRET 등 다른 값은 그대로)
+            if [ -n "$INTERNAL_TOKEN_SECRET" ]; then
+              umask 077
+              touch gateway.env
+              grep -v '^INTERNAL_TOKEN_SECRET=' gateway.env > gateway.env.tmp || true
+              printf 'INTERNAL_TOKEN_SECRET=%s\n' "$INTERNAL_TOKEN_SECRET" >> gateway.env.tmp
+              mv gateway.env.tmp gateway.env
+              chmod 600 gateway.env
+            fi
             export DOCKER_USERNAME=${{ secrets.DOCKER_USERNAME }}
             export IMAGE_TAG=${{ github.sha }}
             docker compose -f docker-compose.apps.yml pull ${{ env.SERVICE_NAME }}

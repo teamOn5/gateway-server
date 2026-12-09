@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # docker-compose.dev.yml 이 읽는 X-Internal-Token 서명 키 (조직 시크릿)
+  INTERNAL_TOKEN_SECRET: ${{ secrets.INTERNAL_TOKEN_SECRET }}
+
 jobs:
   build-and-deploy:
     runs-on: self-hosted
