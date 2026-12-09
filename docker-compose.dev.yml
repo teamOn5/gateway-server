@@ -19,6 +19,8 @@ services:
       - REDIS_PORT=6379
       - REDIS_PASSWORD=redis1234
       - JWT_SECRET=${JWT_SECRET:-livepick-local-dev-jwt-secret-key-at-least-32-bytes-long!}
+      # 서비스로 넘기는 X-Internal-Token 서명 키 (조직 시크릿, 서비스들과 같은 값). 비면 서명하지 않음
+      - INTERNAL_TOKEN_SECRET=${INTERNAL_TOKEN_SECRET:-}
       - HOST_IP=192.168.10.141
       - HOST_PORT=8080
     restart: always
