@@ -93,6 +93,40 @@ class GatewayOpenApiRewriterTest {
         assertThat(requiresToken(paths, "/internal/profiles", "post")).isFalse();
     }
 
+    @Test
+    void serviceBearerSchemeIsMergedIntoAccessToken() throws Exception {
+        String spec = """
+                {
+                  "openapi": "3.0.1",
+                  "security": [{ "bearerAuth": [] }],
+                  "paths": {
+                    "/api/v1/auth/logout": {
+                      "post": { "security": [{ "bearerAuth": [] }, { "accessToken": [] }] }
+                    },
+                    "/api/v1/auth/login": { "post": {} }
+                  },
+                  "components": {
+                    "securitySchemes": {
+                      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" },
+                      "apiKey": { "type": "apiKey", "in": "header", "name": "X-Api-Key" }
+                    }
+                  }
+                }
+                """;
+
+        JsonNode rewritten = objectMapper.readTree(rewriter.rewrite(spec, "http://localhost:8080"));
+
+        JsonNode schemes = rewritten.get("components").get("securitySchemes");
+        assertThat(schemes.has("bearerAuth")).isFalse();
+        assertThat(schemes.has("apiKey")).isTrue();
+        assertThat(schemes.has(GatewayOpenApiRewriter.ACCESS_TOKEN_SCHEME)).isTrue();
+        JsonNode logoutSecurity = rewritten.get("paths").get("/api/v1/auth/logout").get("post").get("security");
+        assertThat(logoutSecurity).hasSize(1);
+        assertThat(logoutSecurity.get(0).has(GatewayOpenApiRewriter.ACCESS_TOKEN_SCHEME)).isTrue();
+        assertThat(rewritten.get("security").get(0).has(GatewayOpenApiRewriter.ACCESS_TOKEN_SCHEME)).isTrue();
+        assertThat(rewritten.get("paths").get("/api/v1/auth/login").get("post").has("security")).isFalse();
+    }
+
     private static boolean requiresToken(JsonNode paths, String path, String method) {
         JsonNode security = paths.get(path).get(method).get("security");
         if (security == null) {
