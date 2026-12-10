@@ -94,11 +94,17 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     }
 
     static boolean requiresAccessToken(ServerHttpRequest request) {
-        String path = request.getURI().getPath();
-        if (HttpMethod.OPTIONS.equals(request.getMethod()) || isPublicInfrastructure(path) || isAuthApi(path)) {
+        return requiresAccessToken(request.getMethod(), request.getURI().getPath());
+    }
+
+    /**
+     * 이 경로가 액세스 토큰을 요구하는지. 통합 Swagger 문서도 같은 규칙으로 토큰 요구를 표시한다.
+     */
+    public static boolean requiresAccessToken(HttpMethod method, String path) {
+        if (HttpMethod.OPTIONS.equals(method) || isPublicInfrastructure(path) || isAuthApi(path)) {
             return false;
         }
-        if (isPublicCatalogGet(request)) {
+        if (isPublicCatalogGet(method, path)) {
             return false;
         }
         return path.startsWith("/api/");
@@ -131,11 +137,11 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         return "/api/v1/auth".equals(normalized) || normalized.startsWith("/api/v1/auth/");
     }
 
-    private static boolean isPublicCatalogGet(ServerHttpRequest request) {
-        if (!HttpMethod.GET.equals(request.getMethod())) {
+    private static boolean isPublicCatalogGet(HttpMethod method, String rawPath) {
+        if (!HttpMethod.GET.equals(method)) {
             return false;
         }
-        String path = stripTrailingSlash(request.getURI().getPath());
+        String path = stripTrailingSlash(rawPath);
         return "/api/v1/lives".equals(path)
                 || "/api/v1/products".equals(path)
                 || "/api/v1/shortforms".equals(path);
