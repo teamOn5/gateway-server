@@ -1,5 +1,8 @@
 package com.teamon5.gateway.config;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -38,10 +41,14 @@ final class GatewayOpenApiRewriter {
                 return body;
             }
             replaceServer(document, gatewayOrigin);
-            addAccessTokenScheme(document);
+            Set<String> mergedSchemes = addAccessTokenScheme(document);
+            replaceSecurityNames(document, mergedSchemes);
             JsonNode paths = document.get("paths");
             if (paths instanceof ObjectNode pathItems) {
-                pathItems.properties().forEach(entry -> rewritePath(document, entry.getKey(), entry.getValue()));
+                pathItems.properties().forEach(entry -> {
+                    replaceOperationSecurityNames(entry.getValue(), mergedSchemes);
+                    rewritePath(document, entry.getKey(), entry.getValue());
+                });
             }
             return objectMapper.writeValueAsString(document);
         } catch (Exception exception) {
@@ -58,14 +65,70 @@ final class GatewayOpenApiRewriter {
         document.set("servers", servers);
     }
 
-    private void addAccessTokenScheme(ObjectNode document) {
+    /**
+     * 서비스가 따로 정의한 HTTP Bearer 스키마(예: bearerAuth)는 지우고 accessToken 하나만 남긴다.
+     * Swagger UI 는 스키마 이름별로 토큰을 기억하므로, 이름이 하나여야 한 번 넣은 토큰이 모든 서비스 화면에 이어진다.
+     *
+     * @return 지운 스키마 이름. 이 이름을 쓰던 보안 요구는 accessToken 으로 바꾼다.
+     */
+    private Set<String> addAccessTokenScheme(ObjectNode document) {
         ObjectNode components = document.withObject("components");
         ObjectNode schemes = components.withObject("securitySchemes");
+        Set<String> merged = new HashSet<>();
+        schemes.properties().forEach(entry -> {
+            if (!ACCESS_TOKEN_SCHEME.equals(entry.getKey()) && isBearerScheme(entry.getValue())) {
+                merged.add(entry.getKey());
+            }
+        });
+        merged.forEach(schemes::remove);
         ObjectNode scheme = schemes.putObject(ACCESS_TOKEN_SCHEME);
         scheme.put("type", "http");
         scheme.put("scheme", "bearer");
         scheme.put("bearerFormat", "JWT");
         scheme.put("description", "로그인 응답의 accessToken. Bearer 없이 값만 넣는다.");
+        return merged;
+    }
+
+    private static boolean isBearerScheme(JsonNode scheme) {
+        return "http".equalsIgnoreCase(text(scheme, "type")) && "bearer".equalsIgnoreCase(text(scheme, "scheme"));
+    }
+
+    private void replaceOperationSecurityNames(JsonNode pathItem, Set<String> mergedSchemes) {
+        if (!(pathItem instanceof ObjectNode path)) {
+            return;
+        }
+        path.properties().forEach(entry -> {
+            if (METHODS.contains(entry.getKey())) {
+                replaceSecurityNames(entry.getValue(), mergedSchemes);
+            }
+        });
+    }
+
+    /**
+     * 지운 스키마를 가리키는 보안 요구를 accessToken 으로 바꾸고, 같아진 요구는 하나만 남긴다.
+     */
+    private void replaceSecurityNames(JsonNode node, Set<String> mergedSchemes) {
+        if (mergedSchemes.isEmpty() || !(node instanceof ObjectNode owner)
+                || !(owner.get("security") instanceof ArrayNode security)) {
+            return;
+        }
+        List<JsonNode> rewritten = new ArrayList<>();
+        for (JsonNode requirement : security) {
+            if (!(requirement instanceof ObjectNode original)) {
+                rewritten.add(requirement);
+                continue;
+            }
+            ObjectNode replaced = objectMapper.createObjectNode();
+            original.properties().forEach(entry -> {
+                String name = mergedSchemes.contains(entry.getKey()) ? ACCESS_TOKEN_SCHEME : entry.getKey();
+                replaced.set(name, entry.getValue());
+            });
+            if (!rewritten.contains(replaced)) {
+                rewritten.add(replaced);
+            }
+        }
+        security.removeAll();
+        security.addAll(rewritten);
     }
 
     private void rewritePath(ObjectNode document, String pathTemplate, JsonNode pathItem) {
