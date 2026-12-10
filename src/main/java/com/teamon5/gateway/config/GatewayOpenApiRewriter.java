@@ -7,10 +7,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.teamon5.gateway.security.AccessIdentityGatewayFilter;
+import org.springframework.http.HttpMethod;
 
 /**
  * 서비스가 직접 공개하는 문서의 계정 헤더를 게이트웨이 입구 기준으로 바꾼다.
  * 호출자는 액세스 토큰만 넣고, 계정 헤더는 게이트웨이가 토큰에서 채운다.
+ * 토큰 요구는 게이트웨이 필터와 같은 경로 규칙으로 붙인다. common-auth 의 {@code @CurrentUser} 처럼
+ * 계정 헤더를 문서에 드러내지 않는 API 도 Swagger 가 토큰을 실어 보내야 하기 때문이다.
  */
 final class GatewayOpenApiRewriter {
 
@@ -37,7 +41,7 @@ final class GatewayOpenApiRewriter {
             addAccessTokenScheme(document);
             JsonNode paths = document.get("paths");
             if (paths instanceof ObjectNode pathItems) {
-                pathItems.properties().forEach(entry -> rewritePath(document, entry.getValue()));
+                pathItems.properties().forEach(entry -> rewritePath(document, entry.getKey(), entry.getValue()));
             }
             return objectMapper.writeValueAsString(document);
         } catch (Exception exception) {
@@ -64,7 +68,7 @@ final class GatewayOpenApiRewriter {
         scheme.put("description", "로그인 응답의 accessToken. Bearer 없이 값만 넣는다.");
     }
 
-    private void rewritePath(ObjectNode document, JsonNode pathItem) {
+    private void rewritePath(ObjectNode document, String pathTemplate, JsonNode pathItem) {
         if (!(pathItem instanceof ObjectNode path)) {
             return;
         }
@@ -74,10 +78,15 @@ final class GatewayOpenApiRewriter {
                 return;
             }
             boolean operationNeedsToken = removeIdentityParameters(document, operation);
-            if (pathNeedsToken || operationNeedsToken) {
+            if (pathNeedsToken || operationNeedsToken || gatewayRequiresToken(entry.getKey(), pathTemplate)) {
                 requireAccessToken(operation);
             }
         });
+    }
+
+    private static boolean gatewayRequiresToken(String method, String pathTemplate) {
+        return AccessIdentityGatewayFilter.requiresAccessToken(
+                HttpMethod.valueOf(method.toUpperCase(Locale.ROOT)), pathTemplate);
     }
 
     private boolean removeIdentityParameters(ObjectNode document, ObjectNode node) {
