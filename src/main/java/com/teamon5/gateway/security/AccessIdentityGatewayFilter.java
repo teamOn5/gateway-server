@@ -1,7 +1,5 @@
 package com.teamon5.gateway.security;
 
-import java.nio.charset.StandardCharsets;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -9,9 +7,9 @@ import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import com.teamon5.gateway.error.GatewayErrorCode;
+import com.teamon5.gateway.error.GatewayErrorResponses;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -213,21 +211,14 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     }
 
     private static Mono<Void> unauthorized(ServerWebExchange exchange) {
-        return reject(exchange, HttpStatus.UNAUTHORIZED, "{\"code\":\"UNAUTHORIZED\",\"message\":\"인증이 필요합니다.\"}");
+        return GatewayErrorResponses.write(exchange, GatewayErrorCode.UNAUTHORIZED);
     }
 
     private static Mono<Void> notFound(ServerWebExchange exchange) {
-        return reject(exchange, HttpStatus.NOT_FOUND, "{\"code\":\"NOT_FOUND\",\"message\":\"요청한 경로를 찾을 수 없습니다.\"}");
+        return GatewayErrorResponses.write(exchange, GatewayErrorCode.NOT_FOUND);
     }
 
     private static Mono<Void> forbidden(ServerWebExchange exchange) {
-        return reject(exchange, HttpStatus.FORBIDDEN, "{\"code\":\"FORBIDDEN\",\"message\":\"접근 권한이 없습니다.\"}");
-    }
-
-    private static Mono<Void> reject(ServerWebExchange exchange, HttpStatus status, String json) {
-        byte[] body = json.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponse().setStatusCode(status);
-        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        return exchange.getResponse().writeWith(Mono.just(exchange.getResponse().bufferFactory().wrap(body)));
+        return GatewayErrorResponses.write(exchange, GatewayErrorCode.FORBIDDEN);
     }
 }
