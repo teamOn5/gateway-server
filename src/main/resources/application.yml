@@ -37,47 +37,50 @@ spring:
         locator:
           # /{serviceId}/** 를 열면 인증 필터를 우회하는 경로가 생긴다.
           enabled: false
+      # 순서가 곧 우선순위다. 경로가 겹치는 /api/v1/seller/shops/{shopId}/... 는 각 서비스 라우트가 먼저 받고,
+      # 나머지 /api/v1/seller/shops/** 는 맨 아래 shop-service 가 받는다.
+      # 내부 API(/internal/**, shop 의 /api/v1/internal/**)는 게이트웨이로 열지 않는다.
       routes:
         - id: auth-service
           uri: lb://user-auth-service
           predicates:
-            - Path=/api/v1/auth/**,/api/auth/**
+            - Path=/api/v1/auth/**
         - id: user-profile-service
           uri: lb://user-profile-service
           predicates:
-            - Path=/api/v1/profiles/**,/api/users/**
-        - id: shop-service
-          uri: lb://shop-service
-          predicates:
-            - Path=/api/v1/shops/**,/api/shop/**,/api/shops/**
+            - Path=/api/v1/profiles/**
         - id: live-service
           uri: lb://live-service
           predicates:
-            - Path=/api/v1/lives/**,/api/v1/seller/shops/*/lives/**,/api/live-service/**,/api/lives/**
+            - Path=/api/v1/lives/**,/api/v1/media/**,/api/v1/seller/lives/**,/api/v1/seller/shops/*/lives/**,/api/v1/test/lives/**,/api/v1/test/media/**
         - id: notification-service
           uri: lb://notification-service
           predicates:
-            - Path=/api/v1/notifications/**,/api/v1/admin/notifications/**,/api/notifications/**
+            - Path=/api/v1/notifications/**,/api/v1/notification-settings/**,/api/v1/notification-tokens/**,/api/v1/admin/notifications/**
         - id: order-service
           uri: lb://order-service
           predicates:
-            - Path=/api/v1/orders/**,/api/v1/seller/shops/*/orders/**,/api/v1/payments/**,/api/order/**,/api/orders/**
+            - Path=/api/v1/orders/**,/api/v1/payments/**,/api/v1/seller/shops/*/orders/**
         - id: product-service
           uri: lb://product-service
           predicates:
-            - Path=/api/v1/products/**,/api/product/**,/api/products/**
+            - Path=/api/v1/products/**,/api/v1/seller/shops/*/products/**
         - id: shortform-service
           uri: lb://shortform-service
           predicates:
-            - Path=/api/v1/shortforms/**,/api/shortform/**,/api/shortforms/**
+            - Path=/api/shortforms/**
         - id: category-service
           uri: lb://category-service
           predicates:
-            - Path=/api/v1/categories/**,/api/categories/**
+            - Path=/api/v1/categories/**,/api/v1/admin/categories/**
         - id: coupon-service
           uri: lb://coupon-service
           predicates:
-            - Path=/api/v1/coupons/**,/api/coupon-service/**,/api/coupons/**
+            - Path=/api/v1/coupons/**,/api/v1/shop-coupons/**,/api/v1/seller/coupons/**,/api/v1/admin/coupons/**,/api/v1/test/coupons/**
+        - id: shop-service
+          uri: lb://shop-service
+          predicates:
+            - Path=/api/v1/shop/**,/api/v1/seller/shop/**,/api/v1/seller/shops/**
 
 # 통합 UI는 SwaggerUiConfiguration 이 제공하고, springdoc 기본 UI 는 끈다.
 springdoc:
