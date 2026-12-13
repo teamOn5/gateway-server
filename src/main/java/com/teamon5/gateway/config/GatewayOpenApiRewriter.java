@@ -1,5 +1,8 @@
 package com.teamon5.gateway.config;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -7,10 +10,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.teamon5.gateway.security.AccessIdentityGatewayFilter;
+import org.springframework.http.HttpMethod;
 
 /**
  * 서비스가 직접 공개하는 문서의 계정 헤더를 게이트웨이 입구 기준으로 바꾼다.
  * 호출자는 액세스 토큰만 넣고, 계정 헤더는 게이트웨이가 토큰에서 채운다.
+ * 토큰 요구는 게이트웨이 필터와 같은 경로 규칙으로 붙인다. common-auth 의 {@code @CurrentUser} 처럼
+ * 계정 헤더를 문서에 드러내지 않는 API 도 Swagger 가 토큰을 실어 보내야 하기 때문이다.
  */
 final class GatewayOpenApiRewriter {
 
@@ -34,10 +41,14 @@ final class GatewayOpenApiRewriter {
                 return body;
             }
             replaceServer(document, gatewayOrigin);
-            addAccessTokenScheme(document);
+            Set<String> mergedSchemes = addAccessTokenScheme(document);
+            replaceSecurityNames(document, mergedSchemes);
             JsonNode paths = document.get("paths");
             if (paths instanceof ObjectNode pathItems) {
-                pathItems.properties().forEach(entry -> rewritePath(document, entry.getValue()));
+                pathItems.properties().forEach(entry -> {
+                    replaceOperationSecurityNames(entry.getValue(), mergedSchemes);
+                    rewritePath(document, entry.getKey(), entry.getValue());
+                });
             }
             return objectMapper.writeValueAsString(document);
         } catch (Exception exception) {
@@ -54,17 +65,73 @@ final class GatewayOpenApiRewriter {
         document.set("servers", servers);
     }
 
-    private void addAccessTokenScheme(ObjectNode document) {
+    /**
+     * 서비스가 따로 정의한 HTTP Bearer 스키마(예: bearerAuth)는 지우고 accessToken 하나만 남긴다.
+     * Swagger UI 는 스키마 이름별로 토큰을 기억하므로, 이름이 하나여야 한 번 넣은 토큰이 모든 서비스 화면에 이어진다.
+     *
+     * @return 지운 스키마 이름. 이 이름을 쓰던 보안 요구는 accessToken 으로 바꾼다.
+     */
+    private Set<String> addAccessTokenScheme(ObjectNode document) {
         ObjectNode components = document.withObject("components");
         ObjectNode schemes = components.withObject("securitySchemes");
+        Set<String> merged = new HashSet<>();
+        schemes.properties().forEach(entry -> {
+            if (!ACCESS_TOKEN_SCHEME.equals(entry.getKey()) && isBearerScheme(entry.getValue())) {
+                merged.add(entry.getKey());
+            }
+        });
+        merged.forEach(schemes::remove);
         ObjectNode scheme = schemes.putObject(ACCESS_TOKEN_SCHEME);
         scheme.put("type", "http");
         scheme.put("scheme", "bearer");
         scheme.put("bearerFormat", "JWT");
         scheme.put("description", "로그인 응답의 accessToken. Bearer 없이 값만 넣는다.");
+        return merged;
     }
 
-    private void rewritePath(ObjectNode document, JsonNode pathItem) {
+    private static boolean isBearerScheme(JsonNode scheme) {
+        return "http".equalsIgnoreCase(text(scheme, "type")) && "bearer".equalsIgnoreCase(text(scheme, "scheme"));
+    }
+
+    private void replaceOperationSecurityNames(JsonNode pathItem, Set<String> mergedSchemes) {
+        if (!(pathItem instanceof ObjectNode path)) {
+            return;
+        }
+        path.properties().forEach(entry -> {
+            if (METHODS.contains(entry.getKey())) {
+                replaceSecurityNames(entry.getValue(), mergedSchemes);
+            }
+        });
+    }
+
+    /**
+     * 지운 스키마를 가리키는 보안 요구를 accessToken 으로 바꾸고, 같아진 요구는 하나만 남긴다.
+     */
+    private void replaceSecurityNames(JsonNode node, Set<String> mergedSchemes) {
+        if (mergedSchemes.isEmpty() || !(node instanceof ObjectNode owner)
+                || !(owner.get("security") instanceof ArrayNode security)) {
+            return;
+        }
+        List<JsonNode> rewritten = new ArrayList<>();
+        for (JsonNode requirement : security) {
+            if (!(requirement instanceof ObjectNode original)) {
+                rewritten.add(requirement);
+                continue;
+            }
+            ObjectNode replaced = objectMapper.createObjectNode();
+            original.properties().forEach(entry -> {
+                String name = mergedSchemes.contains(entry.getKey()) ? ACCESS_TOKEN_SCHEME : entry.getKey();
+                replaced.set(name, entry.getValue());
+            });
+            if (!rewritten.contains(replaced)) {
+                rewritten.add(replaced);
+            }
+        }
+        security.removeAll();
+        security.addAll(rewritten);
+    }
+
+    private void rewritePath(ObjectNode document, String pathTemplate, JsonNode pathItem) {
         if (!(pathItem instanceof ObjectNode path)) {
             return;
         }
@@ -74,10 +141,15 @@ final class GatewayOpenApiRewriter {
                 return;
             }
             boolean operationNeedsToken = removeIdentityParameters(document, operation);
-            if (pathNeedsToken || operationNeedsToken) {
+            if (pathNeedsToken || operationNeedsToken || gatewayRequiresToken(entry.getKey(), pathTemplate)) {
                 requireAccessToken(operation);
             }
         });
+    }
+
+    private static boolean gatewayRequiresToken(String method, String pathTemplate) {
+        return AccessIdentityGatewayFilter.requiresAccessToken(
+                HttpMethod.valueOf(method.toUpperCase(Locale.ROOT)), pathTemplate);
     }
 
     private boolean removeIdentityParameters(ObjectNode document, ObjectNode node) {
