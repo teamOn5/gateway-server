@@ -21,6 +21,8 @@ services:
       - JWT_SECRET=${JWT_SECRET:-livepick-local-dev-jwt-secret-key-at-least-32-bytes-long!}
       # 서비스로 넘기는 X-Internal-Token 서명 키 (조직 시크릿, 서비스들과 같은 값). 비면 서명하지 않음
       - INTERNAL_TOKEN_SECRET=${INTERNAL_TOKEN_SECRET:-}
+      # /ws 연결을 허용할 Origin 목록(쉼표 구분). 비면 WebSocket 연결을 모두 거절
+      - WS_ALLOWED_ORIGINS=${WS_ALLOWED_ORIGINS:-}
       - HOST_IP=192.168.10.141
       - HOST_PORT=8080
     restart: always
