@@ -1,5 +1,8 @@
 package com.teamon5.gateway.security;
 
+import java.time.Duration;
+import java.time.Instant;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -27,19 +30,25 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     private static final String ADMIN_API_PREFIX = "/api/v1/admin/";
     private static final String SELLER_API_PREFIX = "/api/v1/seller/";
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String WEBSOCKET_PATH = "/ws";
+    private static final String STOMP_PROTOCOL = "v12.stomp";
+    private static final String SEC_WEBSOCKET_PROTOCOL = "Sec-WebSocket-Protocol";
 
     private final GatewayTokenCodec tokenCodec;
     private final RevokedAccessTokenLookup revokedAccessTokenLookup;
     private final InternalTokenSigner internalTokenSigner;
+    private final GatewayWebSocketProperties webSocketProperties;
 
     public AccessIdentityGatewayFilter(
             GatewayTokenCodec tokenCodec,
             RevokedAccessTokenLookup revokedAccessTokenLookup,
-            InternalTokenSigner internalTokenSigner
+            InternalTokenSigner internalTokenSigner,
+            GatewayWebSocketProperties webSocketProperties
     ) {
         this.tokenCodec = tokenCodec;
         this.revokedAccessTokenLookup = revokedAccessTokenLookup;
         this.internalTokenSigner = internalTokenSigner;
+        this.webSocketProperties = webSocketProperties;
     }
 
     @Override
@@ -50,6 +59,9 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
+        if (isWebSocketPath(request.getURI().getPath())) {
+            return filterWebSocket(exchange, chain);
+        }
         if (!isAllowedRoutePath(request.getURI().getPath())) {
             log.info("게이트웨이 라우트 거절: /api/ 밖 경로 {} {}", request.getMethod(), request.getURI().getPath());
             return notFound(exchange);
@@ -116,7 +128,27 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
      * 게이트웨이 자체 컨트롤러(/, /service-docs, /swagger-services-config)와 actuator 는 이 필터를 거치지 않는다.
      */
     static boolean isAllowedRoutePath(String path) {
-        return path.startsWith("/api/") || isPublicInfrastructure(path);
+        return path.startsWith("/api/") || isPublicInfrastructure(path) || isWebSocketPath(path);
+    }
+
+    static boolean isWebSocketPath(String path) {
+        return WEBSOCKET_PATH.equals(path) || path.startsWith(WEBSOCKET_PATH + "/");
+    }
+
+    /**
+     * Sec-WebSocket-Protocol 은 쉼표로 나눈 목록이다. STOMP 버전 표시가 아닌 첫 값을 토큰으로 본다.
+     */
+    static String websocketToken(String protocolHeader) {
+        if (protocolHeader == null) {
+            return null;
+        }
+        for (String part : protocolHeader.split(",")) {
+            String value = part.trim();
+            if (!value.isEmpty() && !STOMP_PROTOCOL.equals(value)) {
+                return value;
+            }
+        }
+        return null;
     }
 
     static boolean isAdminApi(String path) {
@@ -214,6 +246,68 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
                     internalTokenSigner.sign(accountId, role)
                             .ifPresent(token -> headers.set(INTERNAL_TOKEN_HEADER, token));
                 })
+                .build();
+        return exchange.mutate().request(request).build();
+    }
+
+    /**
+     * 브라우저는 WebSocket 핸드셰이크에 Authorization 을 붙일 수 없어서, 토큰을 Sec-WebSocket-Protocol 로 보낸다.
+     * 검증과 폐기 확인은 일반 요청과 같고, 연결은 토큰 만료 시각에 끊는다. admin·seller 규칙은 적용하지 않는다.
+     * 토큰과 프로토콜 값은 로그에 남기지 않는다.
+     */
+    private Mono<Void> filterWebSocket(ServerWebExchange exchange, GatewayFilterChain chain) {
+        ServerHttpRequest request = exchange.getRequest();
+        if (!isAllowedOrigin(request.getHeaders().getOrigin())) {
+            log.info("WebSocket 연결 거절: 허용되지 않은 Origin");
+            return forbidden(exchange);
+        }
+        String token = websocketToken(request.getHeaders().getFirst(SEC_WEBSOCKET_PROTOCOL));
+        if (token == null) {
+            return unauthorized(exchange);
+        }
+        GatewayTokenCodec.AccessIdentity identity;
+        try {
+            identity = tokenCodec.parseAccessToken(token);
+        } catch (GatewayTokenCodec.InvalidAccessTokenException exception) {
+            return unauthorized(exchange);
+        }
+        Instant now = Instant.now();
+        if (!identity.expiresAt().isAfter(now)) {
+            return unauthorized(exchange);
+        }
+        Duration lifetime = Duration.between(now, identity.expiresAt());
+        return revokedAccessTokenLookup.isRevoked(identity.tokenId())
+                .onErrorResume(exception -> {
+                    log.warn("폐기 목록 조회에 실패해 WebSocket 연결을 거절했습니다");
+                    return Mono.just(true);
+                })
+                .flatMap(revoked -> {
+                    if (Boolean.TRUE.equals(revoked)) {
+                        return unauthorized(exchange);
+                    }
+                    log.info("WebSocket 연결 허용: sub={} role={} 만료까지 {}초",
+                            identity.accountId(), identity.role(), lifetime.toSeconds());
+                    ServerWebExchange forwarded = withWebSocketProtocol(withoutClientIdentity(exchange, identity));
+                    return chain.filter(forwarded).takeUntilOther(Mono.delay(lifetime));
+                });
+    }
+
+    private boolean isAllowedOrigin(String origin) {
+        if (origin == null) {
+            return false;
+        }
+        return webSocketProperties.getAllowedOrigins().stream()
+                .filter(allowed -> allowed != null && !allowed.isBlank())
+                .map(String::trim)
+                .anyMatch(origin::equalsIgnoreCase);
+    }
+
+    /**
+     * live-service 로 보낼 프로토콜은 STOMP 버전만 남긴다. 토큰은 업스트림에 넘기지 않는다.
+     */
+    private ServerWebExchange withWebSocketProtocol(ServerWebExchange exchange) {
+        ServerHttpRequest request = exchange.getRequest().mutate()
+                .headers(headers -> headers.set(SEC_WEBSOCKET_PROTOCOL, STOMP_PROTOCOL))
                 .build();
         return exchange.mutate().request(request).build();
     }

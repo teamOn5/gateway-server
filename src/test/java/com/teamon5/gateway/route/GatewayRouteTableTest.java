@@ -30,6 +30,7 @@ class GatewayRouteTableTest {
             "/api/v1/auth/login, auth-service",
             "/api/v1/profiles/me, user-profile-service",
             "/api/v1/lives, live-service",
+            "/ws, live-service-ws",
             "/api/v1/lives/l1/viewer-sessions/me/heartbeat, live-service",
             "/api/v1/media/upload-url, live-service",
             "/api/v1/seller/lives/l1/start, live-service",

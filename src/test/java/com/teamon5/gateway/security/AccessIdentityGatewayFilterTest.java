@@ -29,6 +29,7 @@ class AccessIdentityGatewayFilterTest {
     private static final String ACCESS_SECRET = "test-only-jwt-secret-key-at-least-32-bytes-long";
     private static final String INTERNAL_SECRET = "test-only-internal-token-secret-32-bytes-long";
     private static final Instant NOW = Instant.parse("2026-12-07T00:00:00Z");
+    private static final String ALLOWED_ORIGIN = "https://live.example.test";
 
     private final GatewayTokenCodec codec = codec();
 
@@ -442,14 +443,152 @@ class AccessIdentityGatewayFilterTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
-    private AccessIdentityGatewayFilter filter(RevokedAccessTokenLookup lookup) {
-        // 서명 키가 없으면 X-Internal-Token 을 넣지 않는다. 기존 테스트는 이 상태에서 위조 헤더 제거만 본다.
-        return new AccessIdentityGatewayFilter(codec, lookup, new InternalTokenSigner(null, fixedClock()));
+    @Test
+    void websocketPassesWithTokenInProtocolAndSendsOnlyStompUpstream() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/ws")
+                        .header("Origin", ALLOWED_ORIGIN)
+                        .header("Sec-WebSocket-Protocol", "v12.stomp, " + accessToken("account-uuid", "access"))
+                        .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        HttpHeaders headers = forwarded.get().getRequest().getHeaders();
+        assertThat(headers.get("Sec-WebSocket-Protocol")).containsExactly("v12.stomp");
+        assertThat(headers.getFirst(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER)).isEqualTo("account-uuid");
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @Test
+    void websocketWithoutTokenIsUnauthorized() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/ws")
+                        .header("Origin", ALLOWED_ORIGIN)
+                        .header("Sec-WebSocket-Protocol", "v12.stomp")
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void websocketRevokedTokenIsUnauthorized() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/ws")
+                        .header("Origin", ALLOWED_ORIGIN)
+                        .header("Sec-WebSocket-Protocol", "v12.stomp, " + accessToken("account-uuid", "access"))
+                        .build());
+
+        filter(tokenId -> Mono.just(true)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void websocketExpiredTokenIsUnauthorized() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/ws")
+                        .header("Origin", ALLOWED_ORIGIN)
+                        .header("Sec-WebSocket-Protocol", "v12.stomp, " + expiredAccessToken("account-uuid"))
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void websocketFromUnlistedOriginIsForbidden() {
+        for (String origin : new String[] {"https://evil.example.test", null}) {
+            AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+            MockServerWebExchange exchange = MockServerWebExchange.from(
+                    origin == null
+                            ? MockServerHttpRequest.get("/ws").header("Sec-WebSocket-Protocol", "v12.stomp, " + accessToken("account-uuid", "access")).build()
+                            : MockServerHttpRequest.get("/ws").header("Origin", origin).header("Sec-WebSocket-Protocol", "v12.stomp, " + accessToken("account-uuid", "access")).build());
+
+            filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+                forwarded.set(next);
+                return Mono.empty();
+            }).block();
+
+            assertThat(forwarded.get()).as(String.valueOf(origin)).isNull();
+            assertThat(exchange.getResponse().getStatusCode()).as(String.valueOf(origin)).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+    }
+
+    @Test
+    void websocketIgnoresAdminAndSellerRules() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/ws")
+                        .header("Origin", ALLOWED_ORIGIN)
+                        .header("Sec-WebSocket-Protocol", "v12.stomp, " + accessToken("member-uuid", "access", "MEMBER"))
+                        .build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @Test
+    void websocketProtocolValueParsing() {
+        assertThat(AccessIdentityGatewayFilter.websocketToken("v12.stomp, abc.def")).isEqualTo("abc.def");
+        assertThat(AccessIdentityGatewayFilter.websocketToken("abc.def,v12.stomp")).isEqualTo("abc.def");
+        assertThat(AccessIdentityGatewayFilter.websocketToken("v12.stomp")).isNull();
+        assertThat(AccessIdentityGatewayFilter.websocketToken(null)).isNull();
+    }
+
+    private static GatewayWebSocketProperties wsProperties() {
+        GatewayWebSocketProperties properties = new GatewayWebSocketProperties();
+        properties.setAllowedOrigins(java.util.List.of(ALLOWED_ORIGIN));
+        return properties;
+    }
+
+    private static String expiredAccessToken(String accountId) {
+        SecretKey key = Keys.hmacShaKeyFor(ACCESS_SECRET.getBytes(StandardCharsets.UTF_8));
+        Date issued = new Date(System.currentTimeMillis() - 7_200_000);
+        return Jwts.builder()
+                .id(UUID.randomUUID().toString())
+                .subject(accountId)
+                .claim("type", "access")
+                .issuedAt(issued)
+                .expiration(new Date(issued.getTime() + 3_600_000))
+                .signWith(key)
+                .compact();
+    }
+
+    private AccessIdentityGatewayFilter filter(RevokedAccessTokenLookup lookup) {        // 서명 키가 없으면 X-Internal-Token 을 넣지 않는다. 기존 테스트는 이 상태에서 위조 헤더 제거만 본다.
+        return new AccessIdentityGatewayFilter(codec, lookup, new InternalTokenSigner(null, fixedClock()), wsProperties());
     }
 
     private AccessIdentityGatewayFilter signingFilter() {
         return new AccessIdentityGatewayFilter(
-                codec, tokenId -> Mono.just(false), new InternalTokenSigner(INTERNAL_SECRET, fixedClock()));
+                codec, tokenId -> Mono.just(false), new InternalTokenSigner(INTERNAL_SECRET, fixedClock()), wsProperties());
     }
 
     private static Clock fixedClock() {

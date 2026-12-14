@@ -7,6 +7,7 @@ import io.jsonwebtoken.security.Keys;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Set;
 
@@ -37,7 +38,7 @@ public class GatewayTokenCodec {
             if (!ACCESS_TYPE.equals(type) || isBlank(accountId) || isBlank(tokenId) || claims.getExpiration() == null) {
                 throw new InvalidAccessTokenException();
             }
-            return new AccessIdentity(accountId, tokenId, role(claims.get(ROLE_CLAIM)));
+            return new AccessIdentity(accountId, tokenId, role(claims.get(ROLE_CLAIM)), claims.getExpiration().toInstant());
         } catch (JwtException | IllegalArgumentException exception) {
             throw new InvalidAccessTokenException();
         }
@@ -65,7 +66,7 @@ public class GatewayTokenCodec {
         return value == null || value.isBlank();
     }
 
-    public record AccessIdentity(String accountId, String tokenId, String role) {
+    public record AccessIdentity(String accountId, String tokenId, String role, Instant expiresAt) {
 
         public boolean isManager() {
             return MANAGER_ROLE.equals(role);
