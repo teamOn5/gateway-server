@@ -53,6 +53,10 @@ spring:
           uri: lb://live-service
           predicates:
             - Path=/api/v1/lives/**,/api/v1/media/**,/api/v1/seller/lives/**,/api/v1/seller/shops/*/lives/**,/api/v1/test/lives/**,/api/v1/test/media/**
+        - id: live-service-ws
+          uri: lb:ws://live-service
+          predicates:
+            - Path=/ws
         - id: notification-service
           uri: lb://notification-service
           predicates:
@@ -69,14 +73,14 @@ spring:
           uri: lb://shortform-service
           predicates:
             - Path=/api/shortforms/**
-        - id: category-service
-          uri: lb://category-service
-          predicates:
-            - Path=/api/v1/categories/**,/api/v1/admin/categories/**
         - id: coupon-service
           uri: lb://coupon-service
           predicates:
             - Path=/api/v1/coupons/**,/api/v1/shop-coupons/**,/api/v1/seller/coupons/**,/api/v1/admin/coupons/**,/api/v1/test/coupons/**
+        - id: utility-service
+          uri: lb://utility-service
+          predicates:
+            - Path=/api/v1/categories/**,/api/v1/admin/categories/**,/api/v1/inquiries/**,/api/v1/seller/shops/*/inquiries/**,/api/v1/seller/shops/*/inquiry-answers/**
         - id: shop-service
           uri: lb://shop-service
           predicates:
@@ -95,6 +99,9 @@ gateway:
     revocation: redis
     # 서비스로 넘기는 X-Internal-Token 서명 키(32바이트 이상). 비우면 헤더를 넣지 않는다.
     internal-token-secret: ${INTERNAL_TOKEN_SECRET:}
+  websocket:
+    # 쉼표로 구분한 Origin 목록. 비어 있으면 /ws 연결을 모두 거절한다.
+    allowed-origins: ${WS_ALLOWED_ORIGINS:}
 
 eureka:
   client:
