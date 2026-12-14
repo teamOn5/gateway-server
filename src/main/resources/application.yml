@@ -69,14 +69,14 @@ spring:
           uri: lb://shortform-service
           predicates:
             - Path=/api/shortforms/**
-        - id: category-service
-          uri: lb://category-service
-          predicates:
-            - Path=/api/v1/categories/**,/api/v1/admin/categories/**
         - id: coupon-service
           uri: lb://coupon-service
           predicates:
             - Path=/api/v1/coupons/**,/api/v1/shop-coupons/**,/api/v1/seller/coupons/**,/api/v1/admin/coupons/**,/api/v1/test/coupons/**
+        - id: utility-service
+          uri: lb://utility-service
+          predicates:
+            - Path=/api/v1/categories/**,/api/v1/admin/categories/**,/api/v1/inquiries/**,/api/v1/seller/shops/*/inquiries/**,/api/v1/seller/shops/*/inquiry-answers/**
         - id: shop-service
           uri: lb://shop-service
           predicates:
