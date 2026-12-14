@@ -144,7 +144,9 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         String path = stripTrailingSlash(rawPath);
         return "/api/v1/lives".equals(path)
                 || "/api/v1/products".equals(path)
-                || "/api/v1/shortforms".equals(path);
+                || "/api/v1/shortforms".equals(path)
+                || "/api/v1/media".equals(path)
+                || path.startsWith("/api/v1/media/");
     }
 
     private static boolean isPublicInfrastructure(String path) {
