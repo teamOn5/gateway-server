@@ -195,6 +195,36 @@ class AccessIdentityGatewayFilterTest {
     }
 
     @Test
+    void productMediaGetIsPublicWithoutToken() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/products/media/" + UUID.randomUUID()).build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @Test
+    void productMediaWriteRequiresToken() {
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/products/media/" + UUID.randomUUID()).build());
+
+        filter(tokenId -> Mono.just(false)).filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
     void catalogWriteRequiresToken() {
         AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/v1/products").build());

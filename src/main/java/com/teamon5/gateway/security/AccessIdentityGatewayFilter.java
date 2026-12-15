@@ -179,7 +179,8 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
                 || "/api/v1/shortforms".equals(path)
                 || "/api/v1/media".equals(path)
                 || path.startsWith("/api/v1/media/")
-                || path.startsWith("/api/v1/lives/media/");
+                || path.startsWith("/api/v1/lives/media/")
+                || path.startsWith("/api/v1/products/media/");
     }
 
     private static boolean isPublicInfrastructure(String path) {
