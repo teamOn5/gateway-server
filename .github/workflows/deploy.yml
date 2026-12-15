@@ -54,11 +54,12 @@ jobs:
         uses: appleboy/ssh-action@v1.0.3
         env:
           INTERNAL_TOKEN_SECRET: ${{ secrets.INTERNAL_TOKEN_SECRET }}
+          WS_ALLOWED_ORIGINS: ${{ vars.WS_ALLOWED_ORIGINS }}
         with:
           host: 15.164.172.146
           username: ubuntu
           key: ${{ secrets.EC2_SSH_KEY }}
-          envs: INTERNAL_TOKEN_SECRET
+          envs: INTERNAL_TOKEN_SECRET,WS_ALLOWED_ORIGINS
           script: |
             cd ~/infra-backend
             # gateway.env 의 INTERNAL_TOKEN_SECRET 한 줄만 조직 시크릿 값으로 바꾼다 (JWT_SECRET 등 다른 값은 그대로)
@@ -67,6 +68,15 @@ jobs:
               touch gateway.env
               grep -v '^INTERNAL_TOKEN_SECRET=' gateway.env > gateway.env.tmp || true
               printf 'INTERNAL_TOKEN_SECRET=%s\n' "$INTERNAL_TOKEN_SECRET" >> gateway.env.tmp
+              mv gateway.env.tmp gateway.env
+              chmod 600 gateway.env
+            fi
+            # WS_ALLOWED_ORIGINS 도 같은 방식으로 gateway.env 의 한 줄만 바꾼다 (비어 있으면 그대로 둠)
+            if [ -n "$WS_ALLOWED_ORIGINS" ]; then
+              umask 077
+              touch gateway.env
+              grep -v '^WS_ALLOWED_ORIGINS=' gateway.env > gateway.env.tmp || true
+              printf 'WS_ALLOWED_ORIGINS=%s\n' "$WS_ALLOWED_ORIGINS" >> gateway.env.tmp
               mv gateway.env.tmp gateway.env
               chmod 600 gateway.env
             fi
