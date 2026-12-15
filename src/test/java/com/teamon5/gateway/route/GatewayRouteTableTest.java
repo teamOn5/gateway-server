@@ -49,6 +49,8 @@ class GatewayRouteTableTest {
             "/api/v1/seller/shops/s1/orders/os1/delivery, order-service",
             "/api/v1/products, product-service",
             "/api/v1/products/p1, product-service",
+            "/api/v1/cart, product-service",
+            "/api/v1/cart/items, product-service",
             "/api/v1/seller/shops/s1/products, product-service",
             "/api/v1/seller/shops/s1/products/p1, product-service",
             "/api/shortforms, shortform-service",
